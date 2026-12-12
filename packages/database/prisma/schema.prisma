@@ -734,6 +734,7 @@ model StaffProfile {
   subdepartmentId  String?
   professionalRole ProfessionalRole @default(DOCTOR)
   designation      String
+  displayName      String?          // e.g. "Dr. S. K. Sharma" (shown to patients)
   phone            String?
   email            String?
   isActive         Boolean          @default(true)
@@ -763,6 +764,9 @@ model DoctorProfile {
   updatedAt                        DateTime     @updatedAt
 
   staffProfile                     StaffProfile @relation(fields: [staffProfileId], references: [id], onDelete: Cascade)
+  schedules                        DoctorSchedule[]
+  leaves                           DoctorLeave[]
+  appointments                     Appointment[]
   department                       Department   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
 
   @@index([departmentId])
@@ -1116,27 +1120,87 @@ enum AppointmentStatus {
 
 model Appointment {
   id                String            @id @default(uuid())
-  appointmentNumber String            @unique // e.g. APT-2024-000001
+  appointmentNumber String            @unique // e.g. APT-2026-000001
   patientId         String
-  doctorId          String
+  doctorId          String            // DoctorProfile.id
   departmentId      String
-  appointmentDate   DateTime
-  timeSlot          String            // e.g. "09:30 AM"
-  tokenNumber       Int
+  appointmentDate   DateTime          @db.Date // facility-local calendar date
+  slotStart         DateTime          // exact slot start (UTC instant)
+  timeSlot          String            // display label, e.g. "09:30"
+  tokenNumber       Int               // per doctor per day, starts at 1
   status            AppointmentStatus @default(SCHEDULED)
   reason            String
-  encounterId       String?
+  source            String            @default("DESK") // DESK, APP
+  bookedById        String?
+  encounterId       String?           @unique
+  checkedInAt       DateTime?
+  consultationStartedAt DateTime?
+  completedAt       DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
   patient           Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  doctor            DoctorProfile     @relation(fields: [doctorId], references: [id], onDelete: Restrict)
 
+  @@unique([doctorId, appointmentDate, tokenNumber])
   @@index([patientId])
-  @@index([doctorId])
+  @@index([doctorId, appointmentDate])
   @@index([departmentId])
   @@index([appointmentDate])
   @@index([status])
   @@map("appointments")
+}
+
+/// Weekly OPD timetable of a doctor. Times are facility-local "HH:MM".
+model DoctorSchedule {
+  id              String        @id @default(uuid())
+  doctorProfileId String
+  dayOfWeek       Int           // 0 = Sunday ... 6 = Saturday
+  startTime       String        // "09:00"
+  endTime         String        // "13:00"
+  slotMinutes     Int           @default(15)
+  patientsPerSlot Int           @default(1)
+  isActive        Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  doctorProfile   DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([doctorProfileId, dayOfWeek])
+  @@map("doctor_schedules")
+}
+
+/// Days a doctor is unavailable (leave, conference). No new bookings are accepted.
+model DoctorLeave {
+  id              String        @id @default(uuid())
+  doctorProfileId String
+  date            DateTime      @db.Date
+  reason          String?
+  createdById     String?
+  createdAt       DateTime      @default(now())
+
+  doctorProfile   DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorProfileId, date])
+  @@map("doctor_leaves")
+}
+
+/// One-time passwords for patient sign-in by mobile number. Only a hash of the code is stored.
+model OtpChallenge {
+  id         String    @id @default(uuid())
+  phone      String    // normalised, e.g. +919876543210
+  purpose    String    @default("PATIENT_LOGIN")
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ipAddress  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_challenges")
 }
 
 model VitalSign {

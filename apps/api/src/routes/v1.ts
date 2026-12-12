@@ -24,6 +24,7 @@ import { reportsRouter } from '../modules/reports/index.js';
 import { analyticsRouter } from '../modules/analytics/index.js';
 import { adminRouter } from '../modules/admin/index.js';
 import { integrationsRouter } from '../modules/integrations/index.js';
+import { patientAuthRouter, meRouter } from '../modules/patient-app/patient-app.routes.js';
 
 export const v1Router = Router();
 
@@ -31,7 +32,11 @@ export const v1Router = Router();
 v1Router.use('/health', healthRouter);
 
 // Identity & Access
+v1Router.use('/auth/patient', patientAuthRouter);
 v1Router.use('/auth', authRouter);
+
+// Patient app (signed-in patient's own data)
+v1Router.use('/me', meRouter);
 v1Router.use('/users', usersRouter);
 v1Router.use('/roles', rolesRouter);
 v1Router.use('/permissions', permissionsRouter);

@@ -265,6 +265,37 @@ export class AuthService {
     return { tokens, sessionId };
   }
 
+  /** Issues a session for an already-verified user (e.g. after patient OTP sign-in). */
+  async issueSession(userId: string, context: RequestContext = {}): Promise<LoginResult> {
+    const found = await prisma.user.findUnique({ where: { id: userId }, include: userInclude });
+    if (!found) throw new NotFoundError('User not found');
+    const user = toStoredUser(found);
+    if (user.status !== 'ACTIVE') throw new ForbiddenError(`Account is ${user.status.toLowerCase()}`);
+    await prisma.user.update({ where: { id: userId }, data: { lastLoginAt: new Date(), failedLoginAttempts: 0, lockoutUntil: null } });
+    const { tokens, sessionId } = await this.openSession(userId, context);
+    await auditService.logEvent({
+      actor: { id: userId, type: user.roles.includes(SYSTEM_ROLES.PATIENT) ? 'PATIENT' : 'USER', ipAddress: context.ipAddress, userAgent: context.userAgent },
+      action: 'LOGIN_SUCCESS',
+      resource: 'auth',
+      requestId: context.requestId || 'req_unknown',
+      metadata: { sessionId, method: 'OTP' },
+    });
+    return {
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        status: user.status,
+        roles: user.roles,
+        permissions: permissionsOf(found),
+        patientId: user.patientId,
+        department: user.department,
+      },
+      tokens,
+    };
+  }
+
   /**
    * Loads the caller's session, user, roles and permissions in one query.
    * Returns null when the session is unknown, revoked or expired.

@@ -102,6 +102,24 @@ const envSchema = z
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
     LOGIN_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().min(1).default(20),
 
+    // Patient app sign-in by SMS one-time password
+    /** 'console' prints codes to the server log (development/test only); 'msg91' sends real SMS. */
+    SMS_PROVIDER: z.enum(['console', 'msg91']).default('console'),
+    MSG91_AUTH_KEY: z.string().optional(),
+    /** DLT-approved MSG91 OTP template id containing the ##OTP## variable. */
+    MSG91_OTP_TEMPLATE_ID: z.string().optional(),
+    /** Allow new patients to create a health record from the app (otherwise registration desk only). */
+    PATIENT_SELF_REGISTRATION: z
+      .string()
+      .transform((v) => v === 'true')
+      .default('true'),
+    /**
+     * App-store review account: this one phone number accepts this fixed code, so Apple/Google
+     * reviewers can sign in. Leave empty to disable. Use a number you own; never a real patient's.
+     */
+    APP_REVIEW_PHONE: z.string().optional(),
+    APP_REVIEW_OTP: z.string().regex(/^\d{6}$/).optional(),
+
     // Storage
     STORAGE_DRIVER: z.enum(['local', 's3', 'minio']).default('local'),
     STORAGE_LOCAL_PATH: z.string().default('./storage'),
@@ -118,6 +136,15 @@ const envSchema = z
       ctx.addIssue({ code: 'custom', path: ['JWT_REFRESH_SECRET'], message: 'must differ from JWT_ACCESS_SECRET' });
     }
     if (cfg.NODE_ENV === 'production') {
+      if (cfg.SMS_PROVIDER === 'console') {
+        ctx.addIssue({ code: 'custom', path: ['SMS_PROVIDER'], message: "'console' only prints OTPs to the log; set SMS_PROVIDER=msg91 in production" });
+      }
+      if (cfg.SMS_PROVIDER === 'msg91' && (!cfg.MSG91_AUTH_KEY || !cfg.MSG91_OTP_TEMPLATE_ID)) {
+        ctx.addIssue({ code: 'custom', path: ['MSG91_AUTH_KEY'], message: 'MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID are required for SMS_PROVIDER=msg91' });
+      }
+      if (cfg.APP_REVIEW_PHONE && !cfg.APP_REVIEW_OTP) {
+        ctx.addIssue({ code: 'custom', path: ['APP_REVIEW_OTP'], message: 'APP_REVIEW_OTP is required when APP_REVIEW_PHONE is set' });
+      }
       const origins = cfg.CORS_ALLOWED_ORIGINS.split(',').map((o) => o.trim());
       if (origins.includes('*')) {
         ctx.addIssue({

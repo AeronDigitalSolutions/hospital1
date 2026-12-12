@@ -62,6 +62,25 @@ export async function ensureCoreReferenceData(): Promise<void> {
 /** Inserts the default UPUMS master catalogue (departments, wards, beds, tariffs...) if missing. */
 export async function ensureMasterCatalogue(): Promise<void> {
   await masterDataService.seedDefaults();
+
+  // Default OPD timetable for the seeded doctors (Mon-Sat 09:00-13:00, 15-minute slots),
+  // only if a doctor has no timetable yet. Administrators edit it under Appointments.
+  for (const doctorId of ['doc-sharma', 'doc-gupta']) {
+    const exists = await prisma.doctorProfile.findUnique({ where: { id: doctorId } });
+    if (!exists) continue;
+    const hasSchedule = await prisma.doctorSchedule.count({ where: { doctorProfileId: doctorId } });
+    if (hasSchedule) continue;
+    await prisma.doctorSchedule.createMany({
+      data: [1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+        doctorProfileId: doctorId,
+        dayOfWeek,
+        startTime: '09:00',
+        endTime: '13:00',
+        slotMinutes: 15,
+        patientsPerSlot: 1,
+      })),
+    });
+  }
 }
 
 /**

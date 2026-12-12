@@ -178,9 +178,9 @@ export class MasterDataService {
 
     // 3. Staff & Doctor Profiles
     const staff: StaffProfile[] = [
-      { id: 'staff-dr-sharma', userId: 'usr-doctor-sharma', staffCode: 'DOC-MED-001', departmentId: 'dept-gen-med', professionalRole: 'DOCTOR', designation: 'Senior Consultant & Professor', phone: '+91 98765 43210', email: 'sharma.sk@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
-      { id: 'staff-dr-gupta', userId: 'usr-doctor-gupta', staffCode: 'DOC-SURG-001', departmentId: 'dept-gen-surg', professionalRole: 'DOCTOR', designation: 'Associate Professor & Surgical Head', phone: '+91 98765 43211', email: 'gupta.rk@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
-      { id: 'staff-nurse-anita', userId: 'usr-nurse-anita', staffCode: 'NUR-EMER-001', departmentId: 'dept-emerg', professionalRole: 'NURSE', designation: 'Senior Nursing Officer', phone: '+91 98765 43212', email: 'anita.roy@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
+      { id: 'staff-dr-sharma', userId: 'usr_doctor_sharma', staffCode: 'DOC-MED-001', departmentId: 'dept-gen-med', professionalRole: 'DOCTOR', designation: 'Senior Consultant & Professor', displayName: 'Dr. S. K. Sharma', phone: '+91 98765 43210', email: 'sharma.sk@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
+      { id: 'staff-dr-gupta', userId: 'usr_doctor_gupta', staffCode: 'DOC-SURG-001', departmentId: 'dept-gen-surg', professionalRole: 'DOCTOR', designation: 'Associate Professor & Surgical Head', displayName: 'Dr. R. K. Gupta', phone: '+91 98765 43211', email: 'gupta.rk@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
+      { id: 'staff-nurse-anita', userId: 'usr_nurse_anita', staffCode: 'NUR-EMER-001', departmentId: 'dept-emerg', professionalRole: 'NURSE', designation: 'Senior Nursing Officer', phone: '+91 98765 43212', email: 'anita.roy@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
       { id: 'staff-tech-vikram', userId: 'usr-tech-vikram', staffCode: 'LAB-TECH-001', departmentId: 'dept-path', professionalRole: 'LAB_TECHNICIAN', designation: 'Chief Medical Lab Technologist', phone: '+91 98765 43213', email: 'vikram.singh@upums.ac.in', isActive: true, createdAt: now, updatedAt: now },
     ];
     await this.staffProfiles.seed(staff);
@@ -559,6 +559,7 @@ export class MasterDataService {
       subdepartmentId: data.subdepartmentId || null,
       professionalRole: data.professionalRole as ProfessionalRole,
       designation: data.designation,
+      displayName: data.displayName || null,
       phone: data.phone || null,
       email: data.email || null,
       isActive: data.isActive ?? true,
@@ -589,6 +590,7 @@ export class MasterDataService {
       subdepartmentId: data.subdepartmentId !== undefined ? data.subdepartmentId : stf.subdepartmentId,
       professionalRole: (data.professionalRole as ProfessionalRole) ?? stf.professionalRole,
       designation: data.designation ?? stf.designation,
+      displayName: data.displayName !== undefined ? data.displayName : stf.displayName,
       phone: data.phone !== undefined ? data.phone : stf.phone,
       email: data.email !== undefined ? data.email : stf.email,
       isActive: data.isActive ?? stf.isActive,

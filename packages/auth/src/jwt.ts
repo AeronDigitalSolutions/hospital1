@@ -74,3 +74,33 @@ export function verifyRefreshToken(token: string): RefreshTokenPayload {
   }
   return decoded;
 }
+
+/**
+ * Short-lived proof that a phone number was verified by OTP, used to finish patient
+ * self-registration or account linking. Signed with the access secret, audience-bound.
+ */
+export interface PhoneVerifiedPayload {
+  phone: string;
+  type: 'phone-verified';
+}
+
+const PHONE_VERIFIED_AUDIENCE = 'chikitsaalye-patient-registration';
+
+export function signPhoneVerifiedToken(phone: string): string {
+  return jwt.sign({ phone, type: 'phone-verified' }, env.JWT_ACCESS_SECRET, {
+    algorithm: ALGORITHM,
+    expiresIn: 15 * 60,
+    issuer: ISSUER,
+    audience: PHONE_VERIFIED_AUDIENCE,
+  });
+}
+
+export function verifyPhoneVerifiedToken(token: string): PhoneVerifiedPayload {
+  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    algorithms: [ALGORITHM],
+    issuer: ISSUER,
+    audience: PHONE_VERIFIED_AUDIENCE,
+  }) as PhoneVerifiedPayload;
+  if (decoded.type !== 'phone-verified' || !decoded.phone) throw new Error('Invalid registration token');
+  return decoded;
+}

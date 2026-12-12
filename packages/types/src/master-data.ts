@@ -54,6 +54,7 @@ export interface StaffProfile {
   subdepartmentId?: string | null;
   professionalRole: ProfessionalRole;
   designation: string;
+  displayName?: string | null;
   phone?: string | null;
   email?: string | null;
   isActive: boolean;

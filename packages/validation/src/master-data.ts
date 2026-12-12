@@ -41,6 +41,7 @@ export const createStaffProfileSchema = z.object({
   subdepartmentId: z.string().optional(),
   professionalRole: professionalRoleEnum.default('DOCTOR'),
   designation: z.string().min(2).max(100),
+  displayName: z.string().trim().min(2).max(120).optional(),
   phone: z.string().optional(),
   email: z.string().email().optional(),
   isActive: z.boolean().default(true),
