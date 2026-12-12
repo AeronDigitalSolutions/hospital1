@@ -1,0 +1,184 @@
+import { prisma } from '@chikitsaalye/database';
+import { env } from '@chikitsaalye/config';
+import { hashPassword, ROLE_PERMISSIONS_MAP, SYSTEM_ROLES, SYSTEM_PERMISSIONS } from '@chikitsaalye/auth';
+import { masterDataService } from '../modules/master-data/master-data.service.js';
+
+/**
+ * Idempotent bootstrap of the data the API cannot run without:
+ * the hospital organisation row, the permission catalogue and the system roles.
+ * Safe to run on every start; it never overwrites changes made by administrators.
+ */
+export async function ensureCoreReferenceData(): Promise<void> {
+  await prisma.hospitalOrganization.upsert({
+    where: { id: env.HOSPITAL_CODE },
+    update: {},
+    create: {
+      id: env.HOSPITAL_CODE,
+      code: env.HOSPITAL_CODE,
+      name: env.HOSPITAL_NAME,
+      timezone: env.FACILITY_TIMEZONE,
+    },
+  });
+
+  const permissionCodes = ['*', ...Object.values(SYSTEM_PERMISSIONS)];
+  await prisma.permission.createMany({
+    data: permissionCodes.map((code) => {
+      const [module, action] = code === '*' ? ['ALL', 'ALL'] : code.split('.');
+      return {
+        code,
+        module: module || 'SYSTEM',
+        action: action || 'ALL',
+        description: code === '*' ? 'Full access to every module' : `Allows ${action?.toLowerCase()} on ${module?.toLowerCase()}`,
+      };
+    }),
+    skipDuplicates: true,
+  });
+  const permissions = await prisma.permission.findMany();
+  const permissionId = new Map(permissions.map((p) => [p.code, p.id]));
+
+  for (const roleCode of Object.values(SYSTEM_ROLES)) {
+    const existing = await prisma.role.findUnique({ where: { code: roleCode } });
+    if (existing) continue; // Admin-edited permissions are preserved.
+    const defaults = ROLE_PERMISSIONS_MAP[roleCode] || [];
+    await prisma.role.create({
+      data: {
+        code: roleCode,
+        name: roleCode
+          .split('_')
+          .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
+          .join(' '),
+        description: `Standard system role for ${roleCode}`,
+        isSystem: true,
+        permissions: {
+          create: defaults
+            .filter((p) => permissionId.has(p))
+            .map((p) => ({ permissionId: permissionId.get(p) as string })),
+        },
+      },
+    });
+  }
+}
+
+/** Inserts the default UPUMS master catalogue (departments, wards, beds, tariffs...) if missing. */
+export async function ensureMasterCatalogue(): Promise<void> {
+  await masterDataService.seedDefaults();
+}
+
+/**
+ * Creates the first Super Admin from INITIAL_ADMIN_* environment variables, only if no
+ * Super Admin exists yet. There is no hardcoded default password.
+ */
+export async function ensureInitialAdmin(): Promise<'created' | 'exists' | 'skipped'> {
+  const superAdminRole = await prisma.role.findUnique({ where: { code: SYSTEM_ROLES.SUPER_ADMIN } });
+  if (!superAdminRole) throw new Error('Run ensureCoreReferenceData() first');
+
+  const existing = await prisma.userRole.count({ where: { roleId: superAdminRole.id } });
+  if (existing > 0) return 'exists';
+
+  const username = process.env.INITIAL_ADMIN_USERNAME;
+  const email = process.env.INITIAL_ADMIN_EMAIL;
+  const password = process.env.INITIAL_ADMIN_PASSWORD;
+  if (!username || !email || !password) return 'skipped';
+  if (password.length < 12) {
+    throw new Error('INITIAL_ADMIN_PASSWORD must be at least 12 characters');
+  }
+
+  await prisma.user.create({
+    data: {
+      organizationId: env.HOSPITAL_CODE,
+      username,
+      email: email.toLowerCase(),
+      fullName: process.env.INITIAL_ADMIN_FULL_NAME || 'System Administrator',
+      passwordHash: await hashPassword(password),
+      status: 'ACTIVE',
+      department: 'Administration',
+      designation: 'System Administrator',
+      userRoles: { create: [{ roleId: superAdminRole.id }] },
+    },
+  });
+  return 'created';
+}
+
+/**
+ * Demo / test accounts. NEVER available in production. Password comes from
+ * DEMO_USER_PASSWORD (defaults to a well-known value because these accounts are
+ * only for local development and automated tests).
+ */
+export async function ensureDemoFixtures(): Promise<void> {
+  if (env.NODE_ENV === 'production') {
+    throw new Error('Refusing to create demo accounts in production');
+  }
+  const password = process.env.DEMO_USER_PASSWORD || 'Hospital@123';
+  const passwordHash = await hashPassword(password);
+
+  // Demo patients that the demo patient-portal accounts are linked to.
+  const demoPatients = [
+    { id: 'patient_ramesh_id', uhid: 'DEMO-RAMESH', firstName: 'Ramesh', lastName: 'Verma', gender: 'MALE' as const, dob: '1975-04-12' },
+    { id: 'patient_priya_id', uhid: 'DEMO-PRIYA', firstName: 'Priya', lastName: 'Singh', gender: 'FEMALE' as const, dob: '1990-09-23' },
+  ];
+  for (const p of demoPatients) {
+    await prisma.patient.upsert({
+      where: { id: p.id },
+      update: {},
+      create: {
+        id: p.id,
+        organizationId: env.HOSPITAL_CODE,
+        uhid: p.uhid,
+        firstName: p.firstName,
+        lastName: p.lastName,
+        gender: p.gender,
+        dateOfBirth: new Date(p.dob),
+      },
+    });
+  }
+
+  const users: Array<{
+    id: string;
+    username: string;
+    email: string;
+    fullName: string;
+    role: string;
+    status?: 'ACTIVE' | 'SUSPENDED' | 'DISABLED';
+    department?: string;
+    designation?: string;
+    patientId?: string;
+  }> = [
+    { id: 'usr_super_admin', username: 'superadmin', email: 'superadmin@chikitsaalye.org', fullName: 'Super Administrator', role: SYSTEM_ROLES.SUPER_ADMIN, department: 'Administration' },
+    { id: 'usr_hospital_admin', username: 'hospitaladmin', email: 'admin@chikitsaalye.org', fullName: 'Hospital Administrator', role: SYSTEM_ROLES.HOSPITAL_ADMIN, department: 'Governance & Operations' },
+    { id: 'usr_doctor_sharma', username: 'dr.sharma', email: 'dr.sharma@chikitsaalye.org', fullName: 'Dr. S. K. Sharma', role: SYSTEM_ROLES.DOCTOR, department: 'General Medicine' },
+    { id: 'usr_nurse_anita', username: 'nurse.anita', email: 'nurse.anita@chikitsaalye.org', fullName: 'Sister Anita Verma', role: SYSTEM_ROLES.NURSE, department: 'Emergency & Triage' },
+    { id: 'usr_reg_desk', username: 'reg.desk', email: 'reception@chikitsaalye.org', fullName: 'Vikas Kumar', role: SYSTEM_ROLES.REGISTRATION_DESK, department: 'Central Registration Desk' },
+    { id: 'usr_billing_op', username: 'billing.user', email: 'billing@chikitsaalye.org', fullName: 'Rajesh Gupta', role: SYSTEM_ROLES.BILLING_OPERATOR, department: 'Central Cashier & Billing' },
+    { id: 'usr_patient_ramesh', username: 'patient.ramesh', email: 'ramesh.verma@example.com', fullName: 'Ramesh Verma', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_ramesh_id' },
+    { id: 'usr_patient_priya', username: 'patient.priya', email: 'priya.singh@example.com', fullName: 'Priya Singh', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_priya_id' },
+    { id: 'usr_suspended_doc', username: 'suspended.user', email: 'suspended@chikitsaalye.org', fullName: 'Suspended Clinician', role: SYSTEM_ROLES.DOCTOR, status: 'SUSPENDED', department: 'Surgery' },
+    { id: 'usr_disabled_staff', username: 'disabled.user', email: 'disabled@chikitsaalye.org', fullName: 'Disabled Staff Member', role: SYSTEM_ROLES.REGISTRATION_DESK, status: 'DISABLED', department: 'Housekeeping' },
+  ];
+
+  const roles = await prisma.role.findMany();
+  const roleId = new Map(roles.map((r) => [r.code, r.id]));
+
+  for (const u of users) {
+    await prisma.user.upsert({
+      where: { id: u.id },
+      update: { passwordHash, status: u.status || 'ACTIVE', failedLoginAttempts: 0, lockoutUntil: null },
+      create: {
+        id: u.id,
+        organizationId: env.HOSPITAL_CODE,
+        username: u.username,
+        email: u.email,
+        fullName: u.fullName,
+        passwordHash,
+        status: u.status || 'ACTIVE',
+        department: u.department || null,
+        designation: u.designation || null,
+        patientId: u.patientId || null,
+      },
+    });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: u.id, roleId: roleId.get(u.role) as string } },
+      update: {},
+      create: { userId: u.id, roleId: roleId.get(u.role) as string },
+    });
+  }
+}

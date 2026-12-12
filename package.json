@@ -1,0 +1,29 @@
+{
+  "name": "chikitsaalye-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chikitsaalye - Enterprise Digital Healthcare Operating System",
+  "scripts": {
+    "dev": "pnpm --filter \"@chikitsaalye/*\" --parallel dev",
+    "dev:api": "pnpm --filter @chikitsaalye/api dev",
+    "dev:web": "pnpm --filter @chikitsaalye/web dev",
+    "build": "pnpm build:packages && pnpm --filter @chikitsaalye/api build && pnpm --filter @chikitsaalye/web build",
+    "build:packages": "pnpm --filter @chikitsaalye/database generate && pnpm --filter @chikitsaalye/types build && pnpm --filter @chikitsaalye/config build && pnpm --filter @chikitsaalye/validation build && pnpm --filter @chikitsaalye/auth build && pnpm --filter @chikitsaalye/database build && pnpm --filter @chikitsaalye/ui build",
+    "lint": "pnpm --filter \"@chikitsaalye/*\" lint",
+    "test": "pnpm build:packages && vitest run",
+    "test:watch": "vitest",
+    "db:generate": "pnpm --filter @chikitsaalye/database generate",
+    "db:migrate": "pnpm --filter @chikitsaalye/database migrate",
+    "db:seed": "node apps/api/dist/scripts/seed.js",
+    "clean": "pnpm -r exec rimraf dist .next build",
+    "db:deploy": "pnpm --filter @chikitsaalye/database migrate:deploy",
+    "db:seed:demo": "node apps/api/dist/scripts/seed.js --demo",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  },
+  "devDependencies": {
+    "rimraf": "^5.0.5",
+    "typescript": "^5.4.5",
+    "vitest": "^1.6.0"
+  }
+}

@@ -1,0 +1,14 @@
+# Never send secrets, local installs or build output into an image.
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/coverage
+.git
+.env
+.env.*
+!.env.example
+env.txt
+*.zip
+*.dz
+storage

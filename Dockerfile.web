@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# Chikitsaalye web (Next.js) image
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS build
+RUN apk add --no-cache libc6-compat
+ENV PNPM_HOME="/pnpm" PATH="/pnpm:$PATH" NEXT_TELEMETRY_DISABLED=1
+RUN corepack enable && corepack prepare pnpm@12.9.1 --activate
+WORKDIR /app
+
+# Build-time public flags (baked into the browser bundle by Next.js)
+ARG NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS=false
+ENV NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS=$NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc tsconfig.base.json ./
+COPY packages/types/package.json packages/types/
+COPY packages/config/package.json packages/config/
+COPY packages/validation/package.json packages/validation/
+COPY packages/auth/package.json packages/auth/
+COPY packages/ui/package.json packages/ui/
+COPY apps/web/package.json apps/web/
+RUN pnpm install --frozen-lockfile --filter "@chikitsaalye/web..."
+
+COPY packages/types packages/types
+COPY packages/config packages/config
+COPY packages/validation packages/validation
+COPY packages/auth packages/auth
+COPY packages/ui packages/ui
+COPY apps/web apps/web
+
+RUN pnpm --filter @chikitsaalye/types build \
+ && pnpm --filter @chikitsaalye/config build \
+ && pnpm --filter @chikitsaalye/validation build \
+ && pnpm --filter @chikitsaalye/auth build \
+ && pnpm --filter @chikitsaalye/ui build \
+ && pnpm --filter @chikitsaalye/web build
+
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS runtime
+RUN apk add --no-cache libc6-compat
+ENV NODE_ENV=production PORT=3000 NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app
+COPY --from=build --chown=node:node /app /app
+USER node
+WORKDIR /app/apps/web
+EXPOSE 3000
+CMD ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"]

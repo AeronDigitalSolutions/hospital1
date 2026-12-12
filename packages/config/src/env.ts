@@ -1,0 +1,149 @@
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+/**
+ * Load the nearest .env file, searching from the current working directory up to
+ * the filesystem root. PM2/Docker may start the process from a sub-directory
+ * (e.g. apps/api), so relying on `dotenv.config()` alone would silently skip the
+ * root .env and fall back to defaults.
+ *
+ * Variables that are already set in the real environment always win.
+ */
+function loadDotEnv(): void {
+  if (process.env.CHIKITSAALYE_SKIP_DOTENV === 'true') return;
+  let dir = process.cwd();
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const candidate = path.join(dir, '.env');
+    if (fs.existsSync(candidate)) {
+      dotenv.config({ path: candidate });
+      return;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return;
+    dir = parent;
+  }
+}
+
+loadDotEnv();
+
+const NODE_ENV = (process.env.NODE_ENV || 'development') as 'development' | 'test' | 'production';
+const IS_PROD = NODE_ENV === 'production';
+
+/**
+ * Development-only fallbacks. They are NEVER applied in production: a missing
+ * value in production is a startup error, not a silent default.
+ */
+const DEV_DEFAULTS = {
+  DATABASE_URL: 'postgresql://chikitsaalye_user:chikitsaalye_password@localhost:5432/chikitsaalye_db?schema=public',
+  JWT_ACCESS_SECRET: 'dev-only-access-secret-not-for-production-use-000000',
+  JWT_REFRESH_SECRET: 'dev-only-refresh-secret-not-for-production-use-00000',
+  CORS_ALLOWED_ORIGINS: 'http://localhost:3000,http://localhost:3001',
+};
+
+/** Secrets that have ever been committed to this repository. Refuse them in production. */
+const KNOWN_PUBLIC_SECRETS = new Set([
+  DEV_DEFAULTS.JWT_ACCESS_SECRET,
+  DEV_DEFAULTS.JWT_REFRESH_SECRET,
+  'chikitsaalye-dev-access-secret-replace-in-production-min-32-chars-long',
+  'chikitsaalye-dev-refresh-secret-replace-in-production-min-32-chars-long',
+  'chikitsaalye-prod-secret-access-token-key-2024',
+  'chikitsaalye-prod-secret-refresh-token-key-2024',
+]);
+
+const devDefault = (key: keyof typeof DEV_DEFAULTS) => (IS_PROD ? undefined : DEV_DEFAULTS[key]);
+
+const secret = (name: string) =>
+  z
+    .string({ required_error: `${name} is required` })
+    .min(32, `${name} must be at least 32 characters (generate one with: openssl rand -base64 48)`)
+    .refine((v) => !IS_PROD || !KNOWN_PUBLIC_SECRETS.has(v), `${name} is a publicly known default; generate a new secret`);
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().default(4000),
+    /** Interface to listen on. Use 127.0.0.1 when nginx runs on the same host (PM2). */
+    HOST: z.string().default('0.0.0.0'),
+
+    // URLs
+    API_URL: z.string().url().default('http://localhost:4000'),
+    WEB_APP_URL: z.string().url().default('http://localhost:3000'),
+    PATIENT_APP_URL: z.string().url().default('http://localhost:3001'),
+
+    // Hospital Context
+    HOSPITAL_CODE: z.string().default('UPUMS-MAIN'),
+    HOSPITAL_NAME: z.string().default('Uttar Pradesh University of Medical Sciences Hospital'),
+    FACILITY_TIMEZONE: z.string().default('Asia/Kolkata'),
+    UHID_PREFIX: z.string().default('UPUMS'),
+
+    // Database
+    DATABASE_URL: z.string({ required_error: 'DATABASE_URL is required' }).min(1).default(devDefault('DATABASE_URL') as string),
+    DATABASE_DIRECT_URL: z.string().optional(),
+    DATABASE_POOL_MIN: z.coerce.number().default(2),
+    DATABASE_POOL_MAX: z.coerce.number().default(10),
+
+    // Redis
+    REDIS_URL: z.string().default('redis://localhost:6379'),
+    REDIS_KEY_PREFIX: z.string().default('chikitsaalye:'),
+
+    // Security
+    JWT_ACCESS_SECRET: secret('JWT_ACCESS_SECRET').default(devDefault('JWT_ACCESS_SECRET') as string),
+    JWT_REFRESH_SECRET: secret('JWT_REFRESH_SECRET').default(devDefault('JWT_REFRESH_SECRET') as string),
+    JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
+    JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+    CORS_ALLOWED_ORIGINS: z
+      .string({ required_error: 'CORS_ALLOWED_ORIGINS is required (comma-separated list of exact origins)' })
+      .min(1)
+      .default(devDefault('CORS_ALLOWED_ORIGINS') as string),
+    /** Number of reverse proxies in front of the API (nginx = 1). Needed for correct client IPs. */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
+    LOGIN_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().min(1).default(20),
+
+    // Storage
+    STORAGE_DRIVER: z.enum(['local', 's3', 'minio']).default('local'),
+    STORAGE_LOCAL_PATH: z.string().default('./storage'),
+
+    // Logging
+    LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+    AUDIT_LOG_ENABLED: z
+      .string()
+      .transform((val) => val === 'true')
+      .default('true'),
+  })
+  .superRefine((cfg, ctx) => {
+    if (cfg.JWT_ACCESS_SECRET === cfg.JWT_REFRESH_SECRET) {
+      ctx.addIssue({ code: 'custom', path: ['JWT_REFRESH_SECRET'], message: 'must differ from JWT_ACCESS_SECRET' });
+    }
+    if (cfg.NODE_ENV === 'production') {
+      const origins = cfg.CORS_ALLOWED_ORIGINS.split(',').map((o) => o.trim());
+      if (origins.includes('*')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CORS_ALLOWED_ORIGINS'],
+          message: "wildcard '*' is not allowed in production; list exact origins such as https://hospital.example.org",
+        });
+      }
+    }
+  });
+
+export type EnvConfig = z.infer<typeof envSchema>;
+
+export function loadEnv(): EnvConfig {
+  const result = envSchema.safeParse(process.env);
+  if (!result.success) {
+    const errorDetails = result.error.errors.map((e) => `  - ${e.path.join('.')}: ${e.message}`).join('\n');
+    // Always fail: running a hospital system on half-valid configuration is never safe.
+    throw new Error(`[Chikitsaalye Config] Invalid environment configuration:\n${errorDetails}`);
+  }
+  const config = result.data;
+  if (!process.env.DATABASE_URL) {
+    // Prisma reads DATABASE_URL directly from process.env.
+    process.env.DATABASE_URL = config.DATABASE_URL;
+  }
+  return config;
+}
+
+export const env = loadEnv();

@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# Chikitsaalye API image
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS build
+RUN apk add --no-cache libc6-compat openssl
+ENV PNPM_HOME="/pnpm" PATH="/pnpm:$PATH"
+RUN corepack enable && corepack prepare pnpm@12.9.1 --activate
+WORKDIR /app
+
+# Workspace manifests first for better layer caching
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc tsconfig.base.json ./
+COPY packages/types/package.json packages/types/
+COPY packages/config/package.json packages/config/
+COPY packages/validation/package.json packages/validation/
+COPY packages/auth/package.json packages/auth/
+COPY packages/database/package.json packages/database/
+COPY apps/api/package.json apps/api/
+RUN pnpm install --frozen-lockfile --filter "@chikitsaalye/api..."
+
+COPY packages/types packages/types
+COPY packages/config packages/config
+COPY packages/validation packages/validation
+COPY packages/auth packages/auth
+COPY packages/database packages/database
+COPY apps/api apps/api
+
+RUN pnpm --filter @chikitsaalye/database generate \
+ && pnpm --filter @chikitsaalye/types build \
+ && pnpm --filter @chikitsaalye/config build \
+ && pnpm --filter @chikitsaalye/validation build \
+ && pnpm --filter @chikitsaalye/auth build \
+ && pnpm --filter @chikitsaalye/database build \
+ && pnpm --filter @chikitsaalye/api build
+
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS runtime
+RUN apk add --no-cache libc6-compat openssl
+ENV NODE_ENV=production PORT=4000 CHIKITSAALYE_SKIP_DOTENV=true
+WORKDIR /app
+COPY --from=build --chown=node:node /app /app
+COPY --chown=node:node docker/api-entrypoint.sh /usr/local/bin/api-entrypoint.sh
+RUN chmod +x /usr/local/bin/api-entrypoint.sh
+USER node
+EXPOSE 4000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:4000/api/v1/health/liveness >/dev/null || exit 1
+# PID 1 signal handling is provided by `init: true` in docker-compose.prod.yml
+ENTRYPOINT ["/usr/local/bin/api-entrypoint.sh"]
+CMD ["node", "apps/api/dist/index.js"]

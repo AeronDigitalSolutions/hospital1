@@ -1,0 +1,8 @@
+# TESTING ONLY (no certificate yet / IP address only). Do not use with real patient data.
+include /etc/nginx/snippets/http-common.conf;
+
+server {
+    listen 80 default_server;
+    server_name ${DOMAIN};
+    include /etc/nginx/snippets/common.conf;
+}
