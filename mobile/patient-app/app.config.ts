@@ -57,6 +57,7 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-secure-store',
     'expo-font',
+    ['expo-notifications', { color: '#0B5CAD' }],
     [
       'expo-splash-screen',
       { image: './assets/splash-icon.png', imageWidth: 160, resizeMode: 'contain', backgroundColor: '#0B5CAD' },

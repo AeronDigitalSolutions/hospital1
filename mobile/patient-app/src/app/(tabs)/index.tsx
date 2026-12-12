@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import type { Appointment } from '../../lib/types';
+import type { Appointment, AppNotification } from '../../lib/types';
 import { AppointmentCard } from '../../components/AppointmentCard';
 import { Banner, Body, Button, Card, Loading, Screen, Subtitle, Title, colors } from '../../components/ui';
 
@@ -13,11 +13,14 @@ export default function Home() {
   const [upcoming, setUpcoming] = useState<Appointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [unread, setUnread] = useState(0);
 
   const load = useCallback(async () => {
     try {
       setError(null);
       setUpcoming(await api<Appointment[]>('/me/appointments?scope=upcoming'));
+      const n = await api<AppNotification[]>('/me/notifications');
+      setUnread(n.filter((x) => !x.read).length);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load appointments');
     }
@@ -49,6 +52,7 @@ export default function Home() {
         </Card>
       )}
       <Button title="Book an appointment" onPress={() => router.push('/book')} />
+      <Button title={unread ? `Notifications (${unread} new)` : 'Notifications'} variant="secondary" onPress={() => router.push('/notifications')} />
       <Subtitle>Upcoming</Subtitle>
       {error && <Banner>{error}</Banner>}
       {!upcoming && !error && <Loading />}

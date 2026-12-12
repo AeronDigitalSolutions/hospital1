@@ -3,6 +3,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../lib/auth';
+import { listenForNotificationTaps } from '../lib/push';
 import { Loading, colors } from '../components/ui';
 import { View } from 'react-native';
 
@@ -10,6 +11,11 @@ function Guard() {
   const { status } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  useEffect(() => {
+    if (status !== 'signedIn') return;
+    return listenForNotificationTaps();
+  }, [status]);
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -41,6 +47,9 @@ function Guard() {
       <Stack.Screen name="appointment/[id]" options={{ title: 'Appointment' }} />
       <Stack.Screen name="visit/[id]" options={{ title: 'Visit summary' }} />
       <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
+      <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
+      <Stack.Screen name="report/lab/[id]" options={{ title: 'Lab report' }} />
+      <Stack.Screen name="report/imaging/[id]" options={{ title: 'Imaging report' }} />
     </Stack>
   );
 }

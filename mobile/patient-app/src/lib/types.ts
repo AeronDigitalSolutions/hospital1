@@ -123,3 +123,43 @@ export interface VisitDetail {
   advice: string | null;
   followUpDate: string | null;
 }
+
+export interface LabReport {
+  id: string;
+  orderNumber: string;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  hasCritical: boolean;
+  items: Array<{
+    id: string;
+    testName: string;
+    status: string;
+    verifiedAt: string | null;
+    comment: string | null;
+    results: Array<{ parameter: string; value: string; unit: string | null; referenceRange: string | null; flag: string }>;
+  }>;
+}
+
+export interface ImagingReport {
+  id: string;
+  orderNumber: string;
+  modality: string;
+  procedureName: string;
+  status: string;
+  scheduledAt: string | null;
+  findings: string | null;
+  impression: string | null;
+  reportedAt: string | null;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown> | null;
+  read: boolean;
+  createdAt: string;
+}

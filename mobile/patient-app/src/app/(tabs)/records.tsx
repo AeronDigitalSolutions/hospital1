@@ -2,13 +2,14 @@ import React, { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, ApiError } from '../../lib/api';
-import type { Prescription, Visit } from '../../lib/types';
+import type { ImagingReport, LabReport, Prescription, Visit } from '../../lib/types';
 import { formatInstantDate, titleCase } from '../../lib/format';
 import { Banner, Body, Card, Chip, Loading, Screen, StatusPill, colors } from '../../components/ui';
 
 export default function Records() {
   const router = useRouter();
-  const [tab, setTab] = useState<'visits' | 'prescriptions'>('visits');
+  const [tab, setTab] = useState<'reports' | 'visits' | 'prescriptions'>('reports');
+  const [reports, setReports] = useState<{ lab: LabReport[]; imaging: ImagingReport[] } | null>(null);
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [rx, setRx] = useState<Prescription[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -16,10 +17,15 @@ export default function Records() {
   useFocusEffect(
     useCallback(() => {
       setError(null);
-      Promise.all([api<Visit[]>('/me/visits'), api<Prescription[]>('/me/prescriptions')])
-        .then(([v, p]) => {
+      Promise.all([
+        api<Visit[]>('/me/visits'),
+        api<Prescription[]>('/me/prescriptions'),
+        api<{ lab: LabReport[]; imaging: ImagingReport[] }>('/me/reports'),
+      ])
+        .then(([v, p, r]) => {
           setVisits(v);
           setRx(p);
+          setReports(r);
         })
         .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load records'));
     }, [])
@@ -28,11 +34,42 @@ export default function Records() {
   return (
     <Screen>
       <View style={{ flexDirection: 'row', marginBottom: 8 }}>
+        <Chip label="Reports" selected={tab === 'reports'} onPress={() => setTab('reports')} />
         <Chip label="Visits" selected={tab === 'visits'} onPress={() => setTab('visits')} />
         <Chip label="Prescriptions" selected={tab === 'prescriptions'} onPress={() => setTab('prescriptions')} />
       </View>
       {error && <Banner>{error}</Banner>}
       {!visits && !error && <Loading />}
+
+      {tab === 'reports' && reports && reports.lab.length + reports.imaging.length === 0 && (
+        <Card>
+          <Body muted>No lab or imaging reports yet.</Body>
+        </Card>
+      )}
+      {tab === 'reports' &&
+        reports?.lab.map((r) => {
+          const ready = r.status === 'COMPLETED';
+          return (
+            <Card key={r.id} onPress={() => router.push(`/report/lab/${r.id}`)} accessibilityLabel={`Lab report ${r.orderNumber}, ${ready ? 'ready' : 'in progress'}`}>
+              <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>{r.items.map((i) => i.testName.replace(/\s*\(.*\)/, '')).join(', ')}</Text>
+              <Body muted>{formatInstantDate(r.createdAt)} · {r.orderNumber}</Body>
+              <View style={{ marginTop: 8, flexDirection: 'row', gap: 6 }}>
+                <StatusPill label={ready ? 'Ready' : 'In progress'} tone={ready ? 'success' : 'info'} />
+                {r.hasCritical && <StatusPill label="Needs attention" tone="danger" />}
+              </View>
+            </Card>
+          );
+        })}
+      {tab === 'reports' &&
+        reports?.imaging.map((r) => (
+          <Card key={r.id} onPress={() => router.push(`/report/imaging/${r.id}`)} accessibilityLabel={`Imaging report ${r.procedureName}`}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>{r.procedureName}</Text>
+            <Body muted>{formatInstantDate(r.createdAt)} · {r.orderNumber}</Body>
+            <View style={{ marginTop: 8 }}>
+              <StatusPill label={r.status === 'REPORTED' ? 'Ready' : r.status === 'SCHEDULED' ? 'Scheduled' : 'In progress'} tone={r.status === 'REPORTED' ? 'success' : 'info'} />
+            </View>
+          </Card>
+        ))}
 
       {tab === 'visits' &&
         visits?.map((v) => (

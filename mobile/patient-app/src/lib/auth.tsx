@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, clearSession, hasStoredSession, refreshSession, saveSession, setSignedOutHandler } from './api';
 import type { LoginResult, Profile } from './types';
+import { registerForPush, unregisterPush } from './push';
 
 interface AuthState {
   status: 'loading' | 'signedOut' | 'signedIn';
@@ -30,6 +31,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if ((await hasStoredSession()) && (await refreshSession())) {
           await reloadProfile();
           setStatus('signedIn');
+          registerForPush();
           return;
         }
       } catch {
@@ -44,11 +46,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await saveSession(result.tokens);
       await reloadProfile();
       setStatus('signedIn');
+      registerForPush();
     },
     [reloadProfile]
   );
 
   const signOut = useCallback(async () => {
+    await unregisterPush();
     try {
       await api('/auth/logout', { method: 'POST' });
     } catch {
