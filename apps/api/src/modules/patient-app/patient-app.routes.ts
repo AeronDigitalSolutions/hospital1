@@ -16,6 +16,7 @@ import { radiologyService, toRadiologyDto } from '../radiology/radiology.service
 import { listNotifications, markRead, registerPushToken, unregisterPushToken } from '../notifications/notifications.service.js';
 import { ValidationError } from '../../middleware/errors.js';
 import { paymentsService } from '../payments/payments.service.js';
+import { billingService, toInvoiceDto } from '../billing/billing.service.js';
 import { prisma } from '@chikitsaalye/database';
 import { authenticate } from '../../middleware/auth.js';
 import { validateBody, validateQuery } from '../../middleware/validate.js';
@@ -144,6 +145,18 @@ meRouter.get('/appointments/:id/payment', wrap(async (req, res) => {
 }));
 meRouter.post('/appointments/:id/payment', wrap(async (req, res) => {
   sendSuccess(req, res, await paymentsService.startPayment(req.params.id, pid(req), req.auth), 201);
+}));
+
+// Bills and receipts
+meRouter.get('/bills', wrap(async (req, res) => {
+  const bills = await billingService.list({ patientId: pid(req) });
+  sendSuccess(req, res, bills.map((b) => ({ ...b, discountReason: undefined, payments: b.payments.map((p) => ({ ...p, reference: undefined })) })));
+}));
+meRouter.get('/bills/:id', wrap(async (req, res) => {
+  sendSuccess(req, res, { ...toInvoiceDto(await billingService.get(req.params.id, { patientId: pid(req) }), { patientView: true }), onlinePaymentEnabled: paymentsService.enabled });
+}));
+meRouter.post('/bills/:id/payment', wrap(async (req, res) => {
+  sendSuccess(req, res, await paymentsService.startInvoicePayment(req.params.id, pid(req), req.auth), 201);
 }));
 
 // Visits & prescriptions (read-only)

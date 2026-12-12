@@ -61,11 +61,11 @@ describe('Security & persistence hardening', () => {
     });
 
     it('unbuilt modules require authentication and never fake success', async () => {
-      const anon = await request(app).post('/api/v1/billing').send({ amount: 100 });
+      const anon = await request(app).post('/api/v1/ipd').send({ amount: 100 });
       expect(anon.status).toBe(401);
 
       const authed = await request(app)
-        .post('/api/v1/billing')
+        .post('/api/v1/ipd')
         .set('Authorization', `Bearer ${superAdminToken}`)
         .send({ amount: 100 });
       expect(authed.status).toBe(501);
@@ -73,7 +73,7 @@ describe('Security & persistence hardening', () => {
     });
 
     it('unbuilt modules enforce module permissions', async () => {
-      const res = await request(app).get('/api/v1/pharmacy').set('Authorization', `Bearer ${regDeskToken}`);
+      const res = await request(app).get('/api/v1/ot').set('Authorization', `Bearer ${regDeskToken}`);
       expect(res.status).toBe(403);
     });
   });

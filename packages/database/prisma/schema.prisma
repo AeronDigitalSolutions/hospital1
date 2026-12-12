@@ -983,8 +983,11 @@ model MedicineMaster {
   isHighAlert         Boolean      @default(false)
   isNarcotic          Boolean      @default(false)
   isActive            Boolean      @default(true)
+  reorderLevel        Int          @default(0) // alert when total stock falls below this
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
+
+  stockBatches        StockBatch[]
 
   @@index([genericName])
   @@index([dosageForm])
@@ -1465,35 +1468,84 @@ model DevicePushToken {
 
 model PharmacyDispense {
   id             String         @id @default(uuid())
-  dispenseNumber String         @unique // e.g. DSP-2024-000001
-  prescriptionId String
+  dispenseNumber String         @unique // e.g. DSP-2026-000001
+  prescriptionId String?        // null for over-the-counter sales
   patientId      String
   pharmacistId   String
-  status         String         @default("COMPLETED")
+  status         String         @default("COMPLETED") // COMPLETED, PARTIALLY_RETURNED, RETURNED
   totalAmount    Decimal        @default(0) @db.Decimal(10, 2)
+  invoiceId      String?
   dispensedAt    DateTime       @default(now())
   items          DispenseItem[]
 
   patient        Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([patientId])
+  @@index([prescriptionId])
   @@map("pharmacy_dispenses")
 }
 
 model DispenseItem {
-  id          String           @id @default(uuid())
-  dispenseId  String
-  medicineId  String?
-  medicineName String
-  batchNumber String
-  quantity    Int
-  unitPrice   Decimal          @db.Decimal(10, 2)
-  totalPrice  Decimal          @db.Decimal(10, 2)
+  id                 String           @id @default(uuid())
+  dispenseId         String
+  medicineId         String?
+  medicineName       String
+  prescriptionItemId String?
+  batchId            String?
+  batchNumber        String
+  expiryDate         DateTime?        @db.Date
+  quantity           Int
+  returnedQuantity   Int              @default(0)
+  unitPrice          Decimal          @db.Decimal(10, 2)
+  totalPrice         Decimal          @db.Decimal(10, 2)
 
-  dispense    PharmacyDispense @relation(fields: [dispenseId], references: [id], onDelete: Cascade)
+  dispense           PharmacyDispense @relation(fields: [dispenseId], references: [id], onDelete: Cascade)
+  batch              StockBatch?      @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@index([dispenseId])
   @@map("dispense_items")
+}
+
+/// One batch of a medicine in the pharmacy store. Quantities are in dispensing units (tablet, vial, bottle).
+model StockBatch {
+  id             String          @id @default(uuid())
+  medicineId     String
+  batchNumber    String
+  expiryDate     DateTime        @db.Date
+  quantityOnHand Int             @default(0)
+  mrp            Decimal         @db.Decimal(10, 2) // selling price per unit
+  purchasePrice  Decimal         @db.Decimal(10, 2)
+  supplier       String?
+  grnNumber      String?
+  receivedAt     DateTime        @default(now())
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  medicine       MedicineMaster  @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  movements      StockMovement[]
+  dispensed      DispenseItem[]
+
+  @@unique([medicineId, batchNumber])
+  @@index([medicineId, expiryDate])
+  @@map("stock_batches")
+}
+
+/// Append-only stock ledger. quantity > 0 adds stock, < 0 removes it.
+model StockMovement {
+  id         String     @id @default(uuid())
+  batchId    String
+  type       String     // RECEIPT, DISPENSE, RETURN, ADJUSTMENT, EXPIRY_WRITE_OFF
+  quantity   Int
+  balance    Int        // batch quantity after this movement
+  reference  String?    // GRN / dispense number
+  reason     String?
+  userId     String
+  createdAt  DateTime   @default(now())
+
+  batch      StockBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@index([batchId, createdAt])
+  @@map("stock_movements")
 }
 
 model Admission {
@@ -1613,6 +1665,13 @@ model Invoice {
   paidAmount     Decimal              @default(0) @db.Decimal(12, 2)
   status         String               @default("PENDING") // PENDING, PARTIALLY_PAID, PAID, CANCELLED
   schemeCode     String?              // e.g. "SCH-PMJAY"
+  schemeCoveredAmount Decimal         @default(0) @db.Decimal(12, 2) // claimable from the scheme / insurer
+  refundedAmount Decimal              @default(0) @db.Decimal(12, 2)
+  discountReason String?
+  discountApprovedById String?
+  createdById    String?
+  cancelledAt    DateTime?
+  cancelReason   String?
   appointmentId  String?              @unique // consultation-fee invoice for an appointment
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
@@ -1636,6 +1695,12 @@ model InvoiceItem {
   unitPrice   Decimal @db.Decimal(10, 2)
   quantity    Int     @default(1)
   totalPrice  Decimal @db.Decimal(10, 2)
+  /// What was charged: CONSULTATION, LAB, RADIOLOGY, PHARMACY, SERVICE
+  source      String  @default("SERVICE")
+  /// id of the charged thing (lab item, imaging order, dispense item...). Unique per source so nothing is billed twice.
+  sourceRefId String?
+
+  @@unique([source, sourceRefId])
 
   invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
@@ -1648,7 +1713,10 @@ model PaymentTransaction {
   receiptNumber        String   @unique // e.g. REC-2024-000001
   invoiceId            String
   amount               Decimal  @db.Decimal(12, 2)
-  paymentMethod        String   // CASH, CARD, UPI, SCHEME_PMJAY, TPA_INSURANCE
+  paymentMethod        String   // CASH, CARD, UPI, ONLINE_*, REFUND_*
+  type                 String   @default("PAYMENT") // PAYMENT, REFUND
+  reason               String?
+  approvedById         String?
   transactionReference String?  @unique // gateway payment id: makes webhook/callback recording idempotent
   collectedById        String
   paidAt               DateTime @default(now())
@@ -1677,4 +1745,13 @@ model OnlinePaymentAttempt {
 
   @@index([invoiceId])
   @@map("online_payment_attempts")
+}
+
+/// Small key/value store for one-time data upgrades and settings.
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
 }

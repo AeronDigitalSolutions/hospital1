@@ -203,3 +203,65 @@ export const pushTokenSchema = z.object({
   token: z.string().trim().max(200),
   platform: z.enum(['ios', 'android']),
 });
+
+// ------------------------------------------------------------- Pharmacy
+export const stockReceiptSchema = z.object({
+  supplier: z.string().trim().min(2).max(200),
+  supplierInvoice: z.string().trim().max(100).optional().nullable(),
+  lines: z
+    .array(
+      z.object({
+        medicineId: id,
+        batchNumber: z.string().trim().min(1).max(40),
+        expiryDate: date,
+        quantity: z.number().int().min(1).max(1_000_000),
+        mrp: z.number().min(0).max(1_000_000),
+        purchasePrice: z.number().min(0).max(1_000_000),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
+export const stockAdjustSchema = z.object({
+  quantity: z.number().int().min(-1_000_000).max(1_000_000),
+  type: z.enum(['ADJUSTMENT', 'EXPIRY_WRITE_OFF']),
+  reason: z.string().trim().min(3).max(300),
+});
+
+export const dispenseSchema = z.object({
+  lines: z
+    .array(z.object({ prescriptionItemId: id, medicineId: id, quantity: z.number().int().min(0).max(10_000) }))
+    .min(1)
+    .max(50),
+});
+
+export const dispenseReturnSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  lines: z.array(z.object({ dispenseItemId: id, quantity: z.number().int().min(0).max(10_000) })).min(1).max(50),
+});
+
+// -------------------------------------------------------------- Billing
+const chargeSource = z.enum(['CONSULTATION', 'LAB', 'RADIOLOGY', 'PHARMACY', 'SERVICE']);
+
+export const billInvoiceSchema = z.object({
+  patientId: id,
+  charges: z.array(z.object({ source: chargeSource, sourceRefId: id })).min(1).max(100),
+  schemeCode: z.string().trim().max(40).optional().nullable(),
+  discount: z.object({ amount: z.number().min(0), reason: z.string().trim().max(300) }).optional().nullable(),
+});
+
+export const collectPaymentSchema = z.object({
+  amount: z.number().positive().max(10_000_000),
+  method: z.enum(['CASH', 'CARD', 'UPI']),
+  reference: z.string().trim().max(100).optional().nullable(),
+});
+
+export const refundSchema = z.object({
+  amount: z.number().positive().max(10_000_000),
+  method: z.enum(['CASH', 'CARD', 'UPI', 'ONLINE', 'BANK_TRANSFER']),
+  reason: z.string().trim().min(3).max(300),
+  reference: z.string().trim().max(100).optional().nullable(),
+});
+
+export const cancelInvoiceSchema = z.object({ reason: z.string().trim().min(3).max(300) });

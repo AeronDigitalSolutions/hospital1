@@ -57,6 +57,34 @@ export async function ensureCoreReferenceData(): Promise<void> {
       },
     });
   }
+  await applyPermissionUpgrades();
+}
+
+/**
+ * Grants permissions introduced in later releases to the system roles that should have them by
+ * default, once per installation. Recorded in app_settings so an administrator who later removes
+ * a permission does not get it re-added on the next restart.
+ */
+const PERMISSION_UPGRADES: Array<{ key: string; role: string; permissions: string[] }> = [
+  { key: 'perm-upgrade:2026-12-billing-approve', role: SYSTEM_ROLES.HOSPITAL_ADMIN, permissions: [SYSTEM_PERMISSIONS.BILLING_APPROVE] },
+  // The pharmacy counter collects payment for the medicines it dispenses.
+  { key: 'perm-upgrade:2026-12-pharmacy-counter', role: SYSTEM_ROLES.PHARMACIST, permissions: [SYSTEM_PERMISSIONS.BILLING_READ, SYSTEM_PERMISSIONS.BILLING_COLLECT] },
+];
+
+async function applyPermissionUpgrades() {
+  for (const up of PERMISSION_UPGRADES) {
+    const done = await prisma.appSetting.findUnique({ where: { key: up.key } });
+    if (done) continue;
+    const role = await prisma.role.findUnique({ where: { code: up.role } });
+    const perms = await prisma.permission.findMany({ where: { code: { in: up.permissions } } });
+    if (role) {
+      await prisma.rolePermission.createMany({
+        data: perms.map((p) => ({ roleId: role.id, permissionId: p.id })),
+        skipDuplicates: true,
+      });
+    }
+    await prisma.appSetting.create({ data: { key: up.key, value: new Date().toISOString() } });
+  }
 }
 
 /** Inserts the default UPUMS master catalogue (departments, wards, beds, tariffs...) if missing. */
@@ -210,6 +238,7 @@ export async function ensureDemoFixtures(): Promise<void> {
     { id: 'usr_lab_tech', username: 'lab.tech', email: 'lab.tech@chikitsaalye.org', fullName: 'Vikram Singh (Lab Technologist)', role: SYSTEM_ROLES.LAB_TECHNICIAN, department: 'Pathology' },
     { id: 'usr_lab_senior', username: 'lab.senior', email: 'lab.senior@chikitsaalye.org', fullName: 'Dr. Neha Rastogi (Pathologist)', role: SYSTEM_ROLES.LAB_TECHNICIAN, department: 'Pathology' },
     { id: 'usr_radiologist', username: 'dr.radiology', email: 'radiology@chikitsaalye.org', fullName: 'Dr. Arun Mehta (Radiologist)', role: SYSTEM_ROLES.RADIOLOGIST, department: 'Radiodiagnosis' },
+    { id: 'usr_pharmacist', username: 'pharmacist', email: 'pharmacy@chikitsaalye.org', fullName: 'Manoj Yadav (Pharmacist)', role: SYSTEM_ROLES.PHARMACIST, department: 'Pharmacy' },
     { id: 'usr_billing_op', username: 'billing.user', email: 'billing@chikitsaalye.org', fullName: 'Rajesh Gupta', role: SYSTEM_ROLES.BILLING_OPERATOR, department: 'Central Cashier & Billing' },
     { id: 'usr_patient_ramesh', username: 'patient.ramesh', email: 'ramesh.verma@example.com', fullName: 'Ramesh Verma', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_ramesh_id' },
     { id: 'usr_patient_priya', username: 'patient.priya', email: 'priya.singh@example.com', fullName: 'Priya Singh', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_priya_id' },

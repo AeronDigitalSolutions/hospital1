@@ -134,6 +134,9 @@ const envSchema = z
     /** Public HTTPS address of this server, used for payment return URLs (e.g. https://hms.example.org). */
     PUBLIC_BASE_URL: z.string().url().optional(),
 
+    /** Discounts above this percentage of a bill need BILLING.APPROVE. */
+    BILLING_DISCOUNT_LIMIT_PERCENT: z.coerce.number().min(0).max(100).default(10),
+
     /** Allow the same lab user to enter and verify a result (default: a second person must verify). */
     LAB_ALLOW_SELF_VERIFY: z
       .string()

@@ -5,6 +5,7 @@ import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError } from '../../middleware/errors.js';
 import { auditService } from '../../services/audit.service.js';
 import { notify } from '../notifications/notifications.service.js';
+import { statusFor } from '../billing/billing.service.js';
 
 /** Deep link the app listens for when the payment page finishes. */
 export const APP_RETURN_URL = 'chikitsaalye://payment-result';
@@ -82,21 +83,33 @@ export class PaymentsService {
             appointmentId,
             totalAmount: fee,
             payableAmount: fee,
-            items: { create: [{ serviceName: `OPD consultation — ${appt.doctor.staffProfile.displayName || 'Doctor'}`, tariffCode: 'OPD-CONSULT', unitPrice: fee, quantity: 1, totalPrice: fee }] },
+            items: { create: [{ serviceName: `OPD consultation — ${appt.doctor.staffProfile.displayName || 'Doctor'}`, tariffCode: 'OPD-CONSULT', unitPrice: fee, quantity: 1, totalPrice: fee, source: 'CONSULTATION', sourceRefId: appointmentId }] },
           },
           include: { payments: true },
         });
       }));
 
-    // Reuse a still-valid link so repeated taps do not create duplicates.
+    return this.startInvoicePayment(invoice.id, patientId, auth);
+  }
+
+  /** Payment link for the outstanding balance of any of the patient's bills. */
+  async startInvoicePayment(invoiceId: string, patientId: string, auth?: AuthContext) {
+    if (!this.enabled) throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
+    const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, patientId }, include: { patient: true } });
+    if (!invoice) throw new NotFoundError('Bill not found');
+    if (invoice.status === 'CANCELLED') throw new ConflictError('This bill is cancelled');
+    const due = Math.round((rupees(invoice.payableAmount) - (rupees(invoice.paidAmount) - rupees(invoice.refundedAmount))) * 100) / 100;
+    if (due <= 0) throw new ConflictError('This bill is already paid');
+
+    // Reuse a still-valid link for the same amount so repeated taps do not create duplicates.
     const live = await prisma.onlinePaymentAttempt.findFirst({
-      where: { invoiceId: invoice.id, status: 'CREATED', expiresAt: { gt: new Date(Date.now() + 5 * 60 * 1000) } },
+      where: { invoiceId: invoice.id, status: 'CREATED', amount: due, expiresAt: { gt: new Date(Date.now() + 5 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' },
     });
-    if (live) return { paymentUrl: live.paymentUrl, invoiceNumber: invoice.invoiceNumber, amount: rupees(invoice.payableAmount), returnUrl: APP_RETURN_URL };
+    if (live) return { paymentUrl: live.paymentUrl, invoiceNumber: invoice.invoiceNumber, amount: due, returnUrl: APP_RETURN_URL };
 
     const expiresAt = new Date(Date.now() + LINK_TTL_MIN * 60 * 1000);
-    const amountPaise = Math.round(rupees(invoice.payableAmount) * 100);
+    const amountPaise = Math.round(due * 100);
     let link: { id: string; url: string };
     if (env.PAYMENT_PROVIDER === 'razorpay') {
       const res = await fetch('https://api.razorpay.com/v1/payment_links', {
@@ -109,8 +122,8 @@ export class PaymentsService {
           amount: amountPaise,
           currency: 'INR',
           reference_id: invoice.id,
-          description: `${invoice.invoiceNumber} OPD consultation`,
-          customer: { name: `${appt.patient.firstName} ${appt.patient.lastName}` },
+          description: `${invoice.invoiceNumber} hospital bill`,
+          customer: { name: `${invoice.patient.firstName} ${invoice.patient.lastName}` },
           notify: { sms: false, email: false },
           reminder_enable: false,
           callback_url: `${baseUrl()}/api/v1/payments/razorpay/callback`,
@@ -131,7 +144,7 @@ export class PaymentsService {
     }
 
     await prisma.onlinePaymentAttempt.create({
-      data: { invoiceId: invoice.id, provider: env.PAYMENT_PROVIDER, providerLinkId: link.id, paymentUrl: link.url, amount: invoice.payableAmount, expiresAt },
+      data: { invoiceId: invoice.id, provider: env.PAYMENT_PROVIDER, providerLinkId: link.id, paymentUrl: link.url, amount: due, expiresAt },
     });
     await auditService.logEvent({
       actor: { id: auth?.userId || 'system', type: 'PATIENT' },
@@ -139,9 +152,9 @@ export class PaymentsService {
       resource: 'Invoice',
       resourceId: invoice.id,
       requestId: auth?.requestId || 'req_unknown',
-      metadata: { invoiceNumber: invoice.invoiceNumber, amount: rupees(invoice.payableAmount), provider: env.PAYMENT_PROVIDER },
+      metadata: { invoiceNumber: invoice.invoiceNumber, amount: due, provider: env.PAYMENT_PROVIDER },
     });
-    return { paymentUrl: link.url, invoiceNumber: invoice.invoiceNumber, amount: rupees(invoice.payableAmount), returnUrl: APP_RETURN_URL };
+    return { paymentUrl: link.url, invoiceNumber: invoice.invoiceNumber, amount: due, returnUrl: APP_RETURN_URL };
   }
 
   /**
@@ -151,7 +164,7 @@ export class PaymentsService {
   async recordPaid(linkId: string, paymentId: string, amountPaise: number, method: string, requestId = 'req_unknown') {
     const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: linkId }, include: { invoice: true } });
     if (!attempt) throw new NotFoundError('Unknown payment link');
-    const expected = Math.round(rupees(attempt.invoice.payableAmount) * 100);
+    const expected = Math.round(rupees(attempt.amount) * 100);
     if (amountPaise !== expected) {
       await auditService.logEvent({
         actor: { id: 'payment-gateway', type: 'INTEGRATION' },
@@ -172,13 +185,18 @@ export class PaymentsService {
         data: {
           receiptNumber: `REC-${new Date().getFullYear()}-${String(Number(seq[0].seq)).padStart(6, '0')}`,
           invoiceId: attempt.invoiceId,
-          amount: attempt.invoice.payableAmount,
+          amount: attempt.amount,
           paymentMethod: `ONLINE_${method.toUpperCase()}`,
           transactionReference: paymentId,
           collectedById: 'payment-gateway',
         },
       });
-      await tx.invoice.update({ where: { id: attempt.invoiceId }, data: { status: 'PAID', paidAmount: attempt.invoice.payableAmount } });
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: attempt.invoiceId } });
+      const paid = rupees(inv.paidAmount) + rupees(attempt.amount);
+      await tx.invoice.update({
+        where: { id: attempt.invoiceId },
+        data: { paidAmount: paid, status: statusFor(rupees(inv.payableAmount), paid, rupees(inv.refundedAmount), inv.status) },
+      });
       await tx.onlinePaymentAttempt.update({ where: { id: attempt.id }, data: { status: 'PAID', providerPaymentId: paymentId, paidAt: new Date() } });
       return receipt;
     });
@@ -235,7 +253,7 @@ export class PaymentsService {
     if (st !== 'paid') return 'failed';
     const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: lid }, include: { invoice: true } });
     if (!attempt || attempt.invoiceId !== ref) return 'failed';
-    await this.recordPaid(lid, pid, Math.round(rupees(attempt.invoice.payableAmount) * 100), 'razorpay', requestId);
+    await this.recordPaid(lid, pid, Math.round(rupees(attempt.amount) * 100), 'razorpay', requestId);
     return 'paid';
   }
 
@@ -244,7 +262,7 @@ export class PaymentsService {
     if (env.PAYMENT_PROVIDER !== 'mock' || env.NODE_ENV === 'production') throw new NotFoundError('Not found');
     const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: linkId }, include: { invoice: true } });
     if (!attempt) throw new NotFoundError('Unknown payment link');
-    await this.recordPaid(linkId, `pay_mock_${crypto.randomUUID().slice(0, 12)}`, Math.round(rupees(attempt.invoice.payableAmount) * 100), 'mock', requestId);
+    await this.recordPaid(linkId, `pay_mock_${crypto.randomUUID().slice(0, 12)}`, Math.round(rupees(attempt.amount) * 100), 'mock', requestId);
   }
 }
 
