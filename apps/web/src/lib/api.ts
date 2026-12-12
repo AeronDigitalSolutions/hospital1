@@ -63,3 +63,79 @@ export const STATUS_LABEL: Record<AppointmentRow['status'], string> = {
   CANCELLED: 'Cancelled',
   NO_SHOW: 'No-show',
 };
+
+export interface LabResultRow {
+  parameter: string;
+  value: string;
+  unit: string | null;
+  referenceRange: string | null;
+  flag: string;
+}
+
+export interface LabItemRow {
+  id: string;
+  testName: string;
+  investigationId: string | null;
+  specimenType: string | null;
+  sampleBarcode?: string | null;
+  status: 'PENDING' | 'COLLECTED' | 'RESULTED' | 'VERIFIED' | 'CANCELLED';
+  comment: string | null;
+  results: LabResultRow[];
+}
+
+export interface LabOrderRow {
+  id: string;
+  orderNumber: string;
+  encounterId: string;
+  urgency: string;
+  status: string;
+  notes: string | null;
+  createdAt: string;
+  patient: { id: string; uhid: string; name: string; gender: string; dateOfBirth: string };
+  items: LabItemRow[];
+  hasCritical: boolean;
+}
+
+export interface RadiologyRow {
+  id: string;
+  orderNumber: string;
+  modality: string;
+  procedureName: string;
+  clinicalNotes?: string | null;
+  urgency: string;
+  status: string;
+  scheduledAt: string | null;
+  accessionNumber?: string | null;
+  findings: string | null;
+  impression: string | null;
+  reportedAt: string | null;
+  createdAt: string;
+  patient: { id: string; uhid: string; name: string; gender: string; dateOfBirth: string };
+}
+
+export interface CatalogueTest {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  sampleType: string;
+  parameters: Array<{ name: string; unit: string | null; referenceRange: string | null }>;
+}
+
+export const FLAG_STYLE: Record<string, string> = {
+  NORMAL: 'text-slate-700',
+  LOW: 'text-amber-700 font-semibold',
+  HIGH: 'text-amber-700 font-semibold',
+  ABNORMAL: 'text-amber-700 font-semibold',
+  CRITICAL_LOW: 'text-rose-700 font-bold',
+  CRITICAL_HIGH: 'text-rose-700 font-bold',
+};
+
+export const FLAG_LABEL: Record<string, string> = {
+  NORMAL: '',
+  LOW: 'L',
+  HIGH: 'H',
+  ABNORMAL: 'A',
+  CRITICAL_LOW: 'LL critical',
+  CRITICAL_HIGH: 'HH critical',
+};

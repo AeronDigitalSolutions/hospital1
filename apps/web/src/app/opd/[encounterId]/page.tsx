@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { ProtectedRoute } from '../../../components/ProtectedRoute';
 import { useAuth } from '../../../context/AuthContext';
 import { PageContainer, Button } from '@chikitsaalye/ui';
-import { apiJson } from '../../../lib/api';
+import { apiJson, FLAG_LABEL, FLAG_STYLE, type CatalogueTest, type LabOrderRow, type RadiologyRow } from '../../../lib/api';
 import { AlertCircle, AlertTriangle, Plus, Trash2, Printer, CheckCircle2 } from 'lucide-react';
 
 interface Consultation {
@@ -169,6 +169,8 @@ export default function ConsultationPage() {
               <PrescriptionCard data={data} disabled={done} onSave={(rx) => run('/prescriptions', 'POST', rx, 'Prescription saved')} />
             </div>
           )}
+
+          {canPrescribe && <InvestigationsCard encounterId={encounterId} disabled={done} />}
 
           {canPrescribe && !done && (
             <CompleteCard onComplete={(c) => run('/complete', 'POST', c, 'Consultation completed').then((ok) => ok && router.push('/opd'))} />
@@ -396,6 +398,118 @@ function CompleteCard({ onComplete }: { onComplete: (c: { advice: string | null;
       <Button variant="primary" size="sm" onClick={() => onComplete({ advice: advice.trim() || null, followUpDate: followUp || null })}>
         <CheckCircle2 className="w-4 h-4 mr-1.5" /> Complete and close visit
       </Button>
+    </section>
+  );
+}
+
+function InvestigationsCard({ encounterId, disabled }: { encounterId: string; disabled: boolean }) {
+  const { apiFetch } = useAuth();
+  const [catalogue, setCatalogue] = useState<{ lab: CatalogueTest[]; imaging: CatalogueTest[] } | null>(null);
+  const [orders, setOrders] = useState<{ lab: LabOrderRow[]; imaging: RadiologyRow[] } | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [urgency, setUrgency] = useState('ROUTINE');
+  const [imagingId, setImagingId] = useState('');
+  const [clinicalNotes, setClinicalNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setOrders(await apiJson(apiFetch, `/opd/encounters/${encounterId}/orders`));
+  }, [apiFetch, encounterId]);
+
+  useEffect(() => {
+    apiJson<{ lab: CatalogueTest[]; imaging: CatalogueTest[] }>(apiFetch, '/opd/catalogue').then(setCatalogue).catch((e) => setError(e.message));
+    load().catch((e) => setError(e.message));
+  }, [apiFetch, load]);
+
+  const orderLab = async () => {
+    setError(null);
+    try {
+      await apiJson(apiFetch, `/opd/encounters/${encounterId}/lab-orders`, { method: 'POST', json: { investigationIds: selected, urgency } });
+      setSelected([]);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  const orderImaging = async () => {
+    setError(null);
+    try {
+      await apiJson(apiFetch, `/opd/encounters/${encounterId}/radiology-orders`, { method: 'POST', json: { investigationId: imagingId, urgency, clinicalNotes: clinicalNotes || null } });
+      setImagingId('');
+      setClinicalNotes('');
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 print:hidden">
+      <h2 className="text-sm font-bold text-slate-900">Investigations</h2>
+      {error && <div role="alert" className="p-2 bg-rose-50 border border-rose-200 rounded text-rose-700 text-xs">{error}</div>}
+
+      {orders && (orders.lab.length > 0 || orders.imaging.length > 0) && (
+        <div className="space-y-2 text-sm">
+          {orders.lab.map((o) => (
+            <div key={o.id} className="border border-slate-100 rounded-lg p-2">
+              <div className="font-semibold">{o.orderNumber} <span className="text-xs text-slate-500">{o.status.replace('_', ' ')}</span></div>
+              {o.items.map((i) => (
+                <div key={i.id} className="ml-2">
+                  {i.testName} — <span className="text-xs text-slate-500">{i.status.toLowerCase()}</span>
+                  {i.status === 'VERIFIED' && (
+                    <ul className="ml-4">
+                      {i.results.map((r) => (
+                        <li key={r.parameter} className={FLAG_STYLE[r.flag]}>
+                          {r.parameter}: {r.value} {r.unit} {FLAG_LABEL[r.flag] && `(${FLAG_LABEL[r.flag]})`} <span className="text-xs text-slate-400">{r.referenceRange}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+          {orders.imaging.map((r) => (
+            <div key={r.id} className="border border-slate-100 rounded-lg p-2">
+              <div className="font-semibold">{r.procedureName} <span className="text-xs text-slate-500">{r.status.replace('_', ' ')}</span></div>
+              {r.status === 'REPORTED' && <div className="ml-2"><b>Impression:</b> {r.impression}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!disabled && catalogue && (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <div>
+            <span className="block text-xs font-semibold text-slate-600 mb-1">Lab tests</span>
+            <div className="flex flex-wrap gap-1.5">
+              {catalogue.lab.map((t) => (
+                <label key={t.id} className={`text-xs border rounded-md px-2 py-1 cursor-pointer ${selected.includes(t.id) ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-200'}`}>
+                  <input type="checkbox" className="sr-only" checked={selected.includes(t.id)} onChange={() => setSelected(selected.includes(t.id) ? selected.filter((x) => x !== t.id) : [...selected, t.id])} />
+                  {t.name}
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2 mt-2 items-center">
+              <select aria-label="Urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm">
+                <option value="ROUTINE">Routine</option>
+                <option value="URGENT">Urgent</option>
+                <option value="STAT">STAT</option>
+              </select>
+              <Button size="sm" variant="primary" disabled={selected.length === 0} onClick={orderLab}>Order lab tests</Button>
+            </div>
+          </div>
+          <div>
+            <span className="block text-xs font-semibold text-slate-600 mb-1">Imaging</span>
+            <select aria-label="Imaging study" value={imagingId} onChange={(e) => setImagingId(e.target.value)} className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm">
+              <option value="">Select a study…</option>
+              {catalogue.imaging.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <input aria-label="Clinical notes for imaging" placeholder="Clinical notes for the radiologist" value={clinicalNotes} onChange={(e) => setClinicalNotes(e.target.value)} className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm mt-2" />
+            <div className="mt-2"><Button size="sm" variant="primary" disabled={!imagingId} onClick={orderImaging}>Order imaging</Button></div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
