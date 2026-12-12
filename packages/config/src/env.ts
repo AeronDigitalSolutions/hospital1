@@ -120,6 +120,17 @@ const envSchema = z
     APP_REVIEW_PHONE: z.string().optional(),
     APP_REVIEW_OTP: z.string().regex(/^\d{6}$/).optional(),
 
+    // Push notifications to the patient app
+    /** 'expo' sends through Expo's push service; 'console' logs (dev); 'none' stores in-app only. */
+    PUSH_PROVIDER: z.enum(['none', 'console', 'expo']).default('console'),
+    /** Optional: Expo access token if "enhanced push security" is enabled for the project. */
+    EXPO_ACCESS_TOKEN: z.string().optional(),
+    /** Allow the same lab user to enter and verify a result (default: a second person must verify). */
+    LAB_ALLOW_SELF_VERIFY: z
+      .string()
+      .transform((v) => v === 'true')
+      .default('false'),
+
     // Storage
     STORAGE_DRIVER: z.enum(['local', 's3', 'minio']).default('local'),
     STORAGE_LOCAL_PATH: z.string().default('./storage'),

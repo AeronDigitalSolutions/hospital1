@@ -72,6 +72,7 @@ model User {
   patient             Patient?              @relation(fields: [patientId], references: [id], onDelete: SetNull)
   userRoles           UserRole[]
   sessions            Session[]
+  pushTokens          DevicePushToken[]
 
   // Attending Doctor relations
   attendingEncounters Encounter[]           @relation("AttendingDoctor")
@@ -941,6 +942,7 @@ model InvestigationMaster {
   updatedAt       DateTime              @updatedAt
 
   department      Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  parameters      InvestigationParameter[]
   tariffs         TariffMaster[]
 
   @@index([category])
@@ -1307,21 +1309,26 @@ model PrescriptionItem {
 }
 
 model LabOrder {
-  id          String         @id @default(uuid())
-  orderNumber String         @unique // e.g. LAB-2024-000001
-  patientId   String
-  encounterId String
-  doctorId    String
-  urgency     String         @default("ROUTINE") // ROUTINE, URGENT, STAT
-  status      String         @default("ORDERED") // ORDERED, SAMPLE_COLLECTED, PROCESSING, COMPLETED
-  notes       String?
-  createdAt   DateTime       @default(now())
+  id            String         @id @default(uuid())
+  orderNumber   String         @unique // e.g. LAB-2026-000001
+  patientId     String
+  encounterId   String
+  doctorId      String         // ordering user id
+  urgency       String         @default("ROUTINE") // ROUTINE, URGENT, STAT
+  status        String         @default("ORDERED") // ORDERED, IN_PROGRESS, COMPLETED, CANCELLED
+  notes         String?
+  completedAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @default(now()) @updatedAt
 
-  patient     Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  items       LabOrderItem[]
+  patient       Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  items         LabOrderItem[]
 
   @@index([patientId])
   @@index([encounterId])
+  @@index([status, createdAt])
   @@map("lab_orders")
 }
 
@@ -1330,13 +1337,22 @@ model LabOrderItem {
   labOrderId      String
   investigationId String?
   testName        String
-  sampleBarcode   String?
-  status          String      @default("PENDING") // PENDING, PROCESSING, COMPLETED
+  specimenType    String?     // BLOOD, URINE...
+  sampleBarcode   String?     @unique
+  status          String      @default("PENDING") // PENDING, COLLECTED, RESULTED, VERIFIED, CANCELLED
+  collectedAt     DateTime?
+  collectedById   String?
+  resultedAt      DateTime?
+  resultedById    String?
+  verifiedAt      DateTime?
+  verifiedById    String?
+  comment         String?
   results         LabResult[]
 
   labOrder        LabOrder    @relation(fields: [labOrderId], references: [id], onDelete: Cascade)
 
   @@index([labOrderId])
+  @@index([status])
   @@map("lab_order_items")
 }
 
@@ -1345,9 +1361,11 @@ model LabResult {
   labOrderItemId String
   parameter      String
   value          String
+  numericValue   Decimal?     @db.Decimal(14, 4)
   unit           String?
   referenceRange String?
-  flag           String       @default("NORMAL") // NORMAL, LOW, HIGH, CRITICAL
+  flag           String       @default("NORMAL") // NORMAL, LOW, HIGH, CRITICAL_LOW, CRITICAL_HIGH, ABNORMAL
+  sortOrder      Int          @default(0)
   performedById  String?
   verifiedById   String?
   verifiedAt     DateTime?
@@ -1359,29 +1377,89 @@ model LabResult {
   @@map("lab_results")
 }
 
+/// Result template for a lab test: the parameters, units and normal / critical limits.
+model InvestigationParameter {
+  id              String              @id @default(uuid())
+  investigationId String
+  name            String
+  unit            String?
+  refLow          Decimal?            @db.Decimal(14, 4)
+  refHigh         Decimal?            @db.Decimal(14, 4)
+  criticalLow     Decimal?            @db.Decimal(14, 4)
+  criticalHigh    Decimal?            @db.Decimal(14, 4)
+  refText         String?             // for non-numeric results, e.g. "Negative"
+  sortOrder       Int                 @default(0)
+
+  investigation   InvestigationMaster @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@unique([investigationId, name])
+  @@map("investigation_parameters")
+}
+
 model RadiologyOrder {
   id              String    @id @default(uuid())
-  orderNumber     String    @unique // e.g. RAD-2024-000001
+  orderNumber     String    @unique // e.g. RAD-2026-000001
   patientId       String
   encounterId     String
   doctorId        String
-  modality        String    // XRAY, CT, MRI, ULTRASOUND
+  investigationId String?
+  modality        String    // XRAY, CT, MRI, ULTRASOUND, ECG, OTHER
   procedureName   String
+  clinicalNotes   String?
   urgency         String    @default("ROUTINE")
-  status          String    @default("ORDERED") // ORDERED, SCHEDULED, IN_PROGRESS, REPORTED
-  accessionNumber String?
+  status          String    @default("ORDERED") // ORDERED, SCHEDULED, IN_PROGRESS, REPORTED, CANCELLED
+  scheduledAt     DateTime?
+  performedAt     DateTime?
+  accessionNumber String?   @unique
   dicomStudyUid   String?
   findings        String?
   impression      String?
   reportedById    String?
   reportedAt      DateTime?
+  cancelledAt     DateTime?
+  cancelReason    String?
   createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
 
   patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([patientId])
   @@index([encounterId])
+  @@index([status, createdAt])
   @@map("radiology_orders")
+}
+
+/// In-app notification for a staff user or a patient (shown in the app; also sent as push).
+model Notification {
+  id         String    @id @default(uuid())
+  userId     String?   // staff or patient app user
+  patientId  String?   // patient notifications survive app-account deletion/relinking
+  kind       String    // APPOINTMENT_BOOKED, LAB_REPORT_READY, CRITICAL_LAB_RESULT, ...
+  title      String
+  body       String
+  data       Json?
+  readAt     DateTime?
+  pushedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([patientId, createdAt])
+  @@map("notifications")
+}
+
+/// Expo push token of a signed-in device.
+model DevicePushToken {
+  id         String   @id @default(uuid())
+  userId     String
+  token      String   @unique
+  platform   String   // ios, android
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_push_tokens")
 }
 
 model PharmacyDispense {

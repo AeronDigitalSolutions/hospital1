@@ -9,7 +9,12 @@ import {
   rescheduleAppointmentSchema,
   availabilityQuerySchema,
   deleteAccountSchema,
+  pushTokenSchema,
 } from '@chikitsaalye/validation';
+import { labService, toLabOrderDto } from '../lab/lab.service.js';
+import { radiologyService, toRadiologyDto } from '../radiology/radiology.service.js';
+import { listNotifications, markRead, registerPushToken, unregisterPushToken } from '../notifications/notifications.service.js';
+import { ValidationError } from '../../middleware/errors.js';
 import { prisma } from '@chikitsaalye/database';
 import { authenticate } from '../../middleware/auth.js';
 import { validateBody, validateQuery } from '../../middleware/validate.js';
@@ -197,6 +202,39 @@ meRouter.get('/prescriptions', wrap(async (req, res) => {
       })),
     }))
   );
+}));
+
+// Lab and imaging reports (only verified / reported results are shown)
+meRouter.get('/reports', wrap(async (req, res) => {
+  const [lab, imaging] = await Promise.all([labService.forPatient(pid(req)), radiologyService.forPatient(pid(req))]);
+  sendSuccess(req, res, { lab, imaging });
+}));
+meRouter.get('/reports/lab/:id', wrap(async (req, res) => {
+  sendSuccess(req, res, toLabOrderDto(await labService.get(req.params.id, { patientId: pid(req) }), { patientView: true }));
+}));
+meRouter.get('/reports/imaging/:id', wrap(async (req, res) => {
+  sendSuccess(req, res, toRadiologyDto(await radiologyService.get(req.params.id, { patientId: pid(req) }), { patientView: true }));
+}));
+
+// Notifications and push registration
+meRouter.get('/notifications', wrap(async (req, res) => {
+  sendSuccess(req, res, await listNotifications({ userId: req.auth!.userId, patientId: pid(req) }));
+}));
+meRouter.post('/notifications/:id/read', wrap(async (req, res) => {
+  await markRead({ userId: req.auth!.userId, patientId: pid(req) }, req.params.id === 'all' ? 'all' : req.params.id);
+  sendSuccess(req, res, { ok: true });
+}));
+meRouter.post('/push-tokens', validateBody(pushTokenSchema), wrap(async (req, res) => {
+  try {
+    await registerPushToken(req.auth!.userId, req.body.token, req.body.platform);
+  } catch (e) {
+    throw new ValidationError(e instanceof Error ? e.message : 'Invalid push token');
+  }
+  sendSuccess(req, res, { ok: true }, 201);
+}));
+meRouter.delete('/push-tokens', validateBody(pushTokenSchema), wrap(async (req, res) => {
+  await unregisterPushToken(req.auth!.userId, req.body.token);
+  sendSuccess(req, res, { ok: true });
 }));
 
 // Store-required in-app account deletion

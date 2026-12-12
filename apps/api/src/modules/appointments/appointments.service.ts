@@ -2,6 +2,7 @@ import { prisma, Prisma } from '@chikitsaalye/database';
 import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, NotFoundError, ValidationError } from '../../middleware/errors.js';
 import { auditService } from '../../services/audit.service.js';
+import { notify } from '../notifications/notifications.service.js';
 import {
   addDays,
   dateOnly,
@@ -352,7 +353,17 @@ export class AppointmentsService {
       requestId: options.auth?.requestId || 'req_unknown',
       metadata: { appointmentNumber: created.appointmentNumber, patientId: patient.id, doctorId: input.doctorId, date: input.date, source: options.source },
     });
-    return toAppointmentDto(created);
+    const dto = toAppointmentDto(created);
+    await notify(
+      { patientId: patient.id },
+      {
+        kind: 'APPOINTMENT_BOOKED',
+        title: 'Appointment confirmed',
+        body: `Token ${dto.tokenNumber} with ${dto.doctor.name} on ${dto.date} at ${dto.time}.`,
+        data: { appointmentId: dto.id },
+      }
+    );
+    return dto;
   }
 
   async get(idOrNumber: string): Promise<AppointmentDto> {
@@ -420,6 +431,17 @@ export class AppointmentsService {
       requestId: auth?.requestId || 'req_unknown',
       metadata: { appointmentNumber: appt.appointmentNumber, reason },
     });
+    if (!options.patientId) {
+      await notify(
+        { patientId: appt.patient.id },
+        {
+          kind: 'APPOINTMENT_CANCELLED',
+          title: 'Appointment cancelled',
+          body: `Your appointment with ${appt.doctor.name} on ${appt.date} at ${appt.time} was cancelled by the hospital.`,
+          data: { appointmentId: appt.id },
+        }
+      );
+    }
     return this.get(appt.id);
   }
 

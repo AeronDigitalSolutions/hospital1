@@ -5,7 +5,11 @@ import {
   addDiagnosisSchema,
   opdPrescriptionSchema,
   completeConsultationSchema,
+  labOrderSchema,
+  radiologyOrderSchema,
 } from '@chikitsaalye/validation';
+import { labService } from '../lab/lab.service.js';
+import { radiologyService } from '../radiology/radiology.service.js';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
 import { idempotencyMiddleware } from '../../middleware/idempotency.js';
@@ -53,4 +57,23 @@ opdRouter.post('/encounters/:encounterId/prescriptions/:prescriptionId/cancel', 
 }));
 opdRouter.post('/encounters/:encounterId/complete', requirePermission('ENCOUNTER.CREATE', 'ENCOUNTER.UPDATE'), validateBody(completeConsultationSchema), wrap(async (req, res) => {
   sendSuccess(req, res, await opdService.complete(req.params.encounterId, req.body, req.auth));
+}));
+
+// Investigations ordered by the doctor during the visit
+opdRouter.get('/encounters/:encounterId/orders', requirePermission('ENCOUNTER.READ'), wrap(async (req, res) => {
+  const [lab, imaging] = await Promise.all([
+    labService.forEncounter(req.params.encounterId),
+    radiologyService.forEncounter(req.params.encounterId),
+  ]);
+  sendSuccess(req, res, { lab, imaging });
+}));
+opdRouter.get('/catalogue', requirePermission('ENCOUNTER.READ'), wrap(async (req, res) => {
+  const [lab, imaging] = await Promise.all([labService.catalogue('LAB'), labService.catalogue('IMAGING')]);
+  sendSuccess(req, res, { lab, imaging });
+}));
+opdRouter.post('/encounters/:encounterId/lab-orders', requirePermission('ENCOUNTER.CREATE', 'ENCOUNTER.UPDATE'), idempotencyMiddleware(), validateBody(labOrderSchema), wrap(async (req, res) => {
+  sendSuccess(req, res, await labService.order(req.params.encounterId, req.body, req.auth), 201);
+}));
+opdRouter.post('/encounters/:encounterId/radiology-orders', requirePermission('ENCOUNTER.CREATE', 'ENCOUNTER.UPDATE'), idempotencyMiddleware(), validateBody(radiologyOrderSchema), wrap(async (req, res) => {
+  sendSuccess(req, res, await radiologyService.order(req.params.encounterId, req.body, req.auth), 201);
 }));

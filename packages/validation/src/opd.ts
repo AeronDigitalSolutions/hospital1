@@ -157,3 +157,49 @@ export type BookAppointmentInput = z.infer<typeof bookAppointmentSchema>;
 export type RecordVitalsInput = z.infer<typeof recordVitalsSchema>;
 export type ConsultationNoteInput = z.infer<typeof consultationNoteSchema>;
 export type OpdPrescriptionInput = z.infer<typeof opdPrescriptionSchema>;
+
+// ------------------------------------------------------------- Lab / imaging
+export const labOrderSchema = z.object({
+  investigationIds: z.array(id).min(1, 'Select at least one test').max(30),
+  urgency: z.enum(['ROUTINE', 'URGENT', 'STAT']).default('ROUTINE'),
+  notes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const labCollectSchema = z.object({
+  itemIds: z.array(id).min(1).max(30).optional(),
+});
+
+export const labResultsSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        parameter: z.string().trim().min(1).max(120),
+        value: z.string().trim().min(1, 'Enter a value').max(200),
+        unit: z.string().trim().max(40).optional().nullable(),
+        referenceRange: z.string().trim().max(80).optional().nullable(),
+      })
+    )
+    .min(1, 'Enter at least one result')
+    .max(60),
+  comment: z.string().trim().max(1000).optional().nullable(),
+});
+
+export const labCancelSchema = z.object({ reason: z.string().trim().min(2).max(300) });
+
+export const radiologyOrderSchema = z.object({
+  investigationId: id,
+  urgency: z.enum(['ROUTINE', 'URGENT', 'STAT']).default('ROUTINE'),
+  clinicalNotes: z.string().trim().max(1000).optional().nullable(),
+});
+
+export const radiologyScheduleSchema = z.object({ scheduledAt: z.string().datetime({ offset: true }) });
+
+export const radiologyReportSchema2 = z.object({
+  findings: z.string().trim().min(5, 'Enter the findings').max(10000),
+  impression: z.string().trim().min(2, 'Enter the impression').max(3000),
+});
+
+export const pushTokenSchema = z.object({
+  token: z.string().trim().max(200),
+  platform: z.enum(['ios', 'android']),
+});

@@ -63,6 +63,46 @@ export async function ensureCoreReferenceData(): Promise<void> {
 export async function ensureMasterCatalogue(): Promise<void> {
   await masterDataService.seedDefaults();
 
+  // Result templates (parameters, units, adult reference and critical limits) for seeded lab tests.
+  // These are common adult defaults: the laboratory must review and adjust them to its own
+  // validated ranges (Administration -> master data) before clinical use.
+  const P = (investigationId: string, rows: Array<[string, string | null, number | null, number | null, number | null, number | null, string | null]>) =>
+    rows.map(([name, unit, refLow, refHigh, criticalLow, criticalHigh, refText], i) => ({
+      investigationId, name, unit, refLow, refHigh, criticalLow, criticalHigh, refText, sortOrder: i,
+    }));
+  const templates = [
+    ...P('inv-cbc', [
+      ['Haemoglobin', 'g/dL', 12, 17, 7, 20, null],
+      ['Total leucocyte count', '/µL', 4000, 11000, 2000, 30000, null],
+      ['Platelet count', '/µL', 150000, 450000, 20000, 1000000, null],
+      ['Haematocrit (PCV)', '%', 36, 50, 20, 60, null],
+    ]),
+    ...P('inv-lft', [
+      ['Bilirubin, total', 'mg/dL', 0.3, 1.2, null, 15, null],
+      ['SGOT (AST)', 'U/L', 5, 40, null, null, null],
+      ['SGPT (ALT)', 'U/L', 7, 56, null, null, null],
+      ['Alkaline phosphatase', 'U/L', 44, 147, null, null, null],
+      ['Albumin', 'g/dL', 3.5, 5, 1.5, null, null],
+    ]),
+    ...P('inv-kft', [
+      ['Urea', 'mg/dL', 15, 40, null, 200, null],
+      ['Creatinine', 'mg/dL', 0.6, 1.2, null, 10, null],
+      ['Sodium', 'mmol/L', 135, 145, 120, 160, null],
+      ['Potassium', 'mmol/L', 3.5, 5.1, 2.5, 6.5, null],
+    ]),
+    ...P('inv-urine-re', [
+      ['Colour', null, null, null, null, null, 'Pale yellow'],
+      ['Protein', null, null, null, null, null, 'Nil'],
+      ['Sugar', null, null, null, null, null, 'Nil'],
+      ['Pus cells', '/hpf', 0, 5, null, null, null],
+    ]),
+  ];
+  const existingInv = new Set((await prisma.investigationMaster.findMany({ select: { id: true } })).map((i) => i.id));
+  await prisma.investigationParameter.createMany({
+    data: templates.filter((t) => existingInv.has(t.investigationId)),
+    skipDuplicates: true,
+  });
+
   // Default OPD timetable for the seeded doctors (Mon-Sat 09:00-13:00, 15-minute slots),
   // only if a doctor has no timetable yet. Administrators edit it under Appointments.
   for (const doctorId of ['doc-sharma', 'doc-gupta']) {

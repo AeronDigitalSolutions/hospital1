@@ -5,6 +5,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../../middleware/
 import { auditService } from '../../services/audit.service.js';
 import { appointmentsService } from '../appointments/appointments.service.js';
 import { localDate } from '../../lib/facility-time.js';
+import { notify } from '../notifications/notifications.service.js';
 
 const CONSULT_NOTE_TYPE = 'OPD_CONSULTATION';
 
@@ -401,6 +402,10 @@ export class OpdService {
       requestId: auth?.requestId || 'req_unknown',
       metadata: { followUpDate: input.followUpDate ?? null },
     });
+    await notify(
+      { patientId: encounter.patientId },
+      { kind: 'CONSULTATION_COMPLETED', title: 'Visit summary ready', body: 'Your prescription and visit summary are in the app.', data: { encounterId } }
+    );
     return this.getConsultation(encounterId, auth, { audit: false });
   }
 }
