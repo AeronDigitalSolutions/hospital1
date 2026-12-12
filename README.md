@@ -107,6 +107,17 @@ Demo accounts (development only) use the password in `DEMO_USER_PASSWORD`
 
 Production deployment: see [HOSTINGER_DEPLOYMENT_GUIDE.md](HOSTINGER_DEPLOYMENT_GUIDE.md).
 
+### Patient mobile app
+
+The Android/iOS patient app is in [`mobile/patient-app`](mobile/patient-app) (Expo, npm):
+
+```bash
+cd mobile/patient-app && npm ci
+EXPO_PUBLIC_API_URL=http://<your-computer-ip>:4000 npx expo start   # open in Expo Go or a dev build
+```
+
+Publishing to Google Play and the App Store: [docs/APP_STORE_RELEASE.md](docs/APP_STORE_RELEASE.md).
+
 ---
 
 ## Quality & Verification

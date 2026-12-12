@@ -9,7 +9,9 @@ What actually works end-to-end today (API + database + web), versus what is only
 | Patient master: registration, search, duplicate check, update, 360 view, timeline | **Working** |
 | Encounters: create, list, status lifecycle | **Working** (no clinical documentation yet) |
 | Master data (departments, staff, doctors, wards, rooms, beds, services, investigations, medicines, diagnoses, procedures, tariffs, insurers, schemes) | **Working** (API); web console is read-only except bed status |
-| Appointments / OPD queue | Not built (API answers 501) |
+| Appointments: doctor timetables, leave, slot booking, tokens, check-in, no-show, live queue | **Working** (API + desk screen + patient app) |
+| OPD consultation: vitals, notes, ICD-10 diagnoses, prescriptions with allergy check, completion | **Working** (API + doctor/nurse screens) |
+| Patient app (Android/iOS): OTP sign-in, registration/linking, booking, token status, visits, prescriptions, account deletion | **Working**; store release pending (see APP_STORE_RELEASE.md) |
 | IPD admission, transfer, discharge | Not built |
 | Emergency triage | Not built |
 | Nursing, medication administration | Not built |
@@ -18,7 +20,7 @@ What actually works end-to-end today (API + database + web), versus what is only
 | Billing, payments, claims | Not built |
 | OT, ICU | Not built |
 | Notifications, integrations (ABDM / FHIR / PACS), analytics | Not built |
-| Patient portal app (`apps/patient`) | Not built (patients can view their own record in the web app) |
+| Lab and radiology reports in the patient app, push notifications, online payment | Not built (phase 2) |
 
 The web screens for the modules marked "Not built" exist as a **design preview** only. They are
 switched off unless `NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS=true`, keep sample data in the browser,

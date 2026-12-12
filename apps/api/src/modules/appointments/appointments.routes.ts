@@ -39,6 +39,11 @@ appointmentsRouter.get('/availability', requirePermission(READ), validateQuery(a
   sendSuccess(req, res, await appointmentsService.getAvailability(q.doctorId, q.date));
 }));
 
+// The doctor profile linked to the signed-in user (null for non-doctors)
+appointmentsRouter.get('/my-doctor-profile', wrap(async (req, res) => {
+  sendSuccess(req, res, await appointmentsService.doctorProfileForUser(req.auth!.userId));
+}));
+
 // Doctor timetables (master data administrators)
 appointmentsRouter.get('/schedules/:doctorId', requirePermission(READ), wrap(async (req, res) => {
   sendSuccess(req, res, await appointmentsService.getSchedule(req.params.doctorId));

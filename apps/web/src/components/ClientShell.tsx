@@ -10,7 +10,8 @@ export interface ClientShellProps {
   children: React.ReactNode;
 }
 
-const PUBLIC_PATHS = ['/auth/login'];
+// Pages anyone can open without signing in (store reviewers and patients must reach these).
+const PUBLIC_PATHS = ['/auth/login', '/privacy', '/account-deletion'];
 
 const ShellContent: React.FC<ClientShellProps> = ({ children }) => {
   const { user, isLoading, logout } = useAuth();

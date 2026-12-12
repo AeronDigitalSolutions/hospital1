@@ -118,6 +118,15 @@ export class AppointmentsService {
     }));
   }
 
+  async doctorProfileForUser(userId: string) {
+    const d = await prisma.doctorProfile.findFirst({
+      where: { isActive: true, staffProfile: { userId } },
+      include: { staffProfile: { select: { displayName: true, designation: true } }, department: { select: { id: true, name: true } } },
+    });
+    if (!d) return null;
+    return { id: d.id, name: doctorName(d), specialization: d.specialization, room: d.opdRoomNumber, departmentId: d.department.id, departmentName: d.department.name };
+  }
+
   async listDepartmentsWithDoctors() {
     const depts = await prisma.department.findMany({
       where: { isActive: true, doctorProfiles: { some: { isActive: true, schedules: { some: { isActive: true } } } } },
