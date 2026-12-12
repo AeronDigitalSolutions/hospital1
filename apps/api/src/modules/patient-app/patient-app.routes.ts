@@ -34,7 +34,9 @@ const ctx = (req: Request) => ({ ipAddress: req.ip, userAgent: req.get('user-age
 // ============================================================================
 export const patientAuthRouter = Router();
 
-const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, keyPrefix: 'otp', keyFromBody: 'phone' });
+// Strict per phone number; generous per IP because many patients share carrier/hospital IPs.
+// (The OTP service also enforces 5 codes per number per hour and 5 attempts per code.)
+const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, maxPerIp: 300, keyPrefix: 'otp', keyFromBody: 'phone' });
 
 patientAuthRouter.post('/otp/request', validateBody(otpRequestSchema), otpLimiter, wrap(async (req, res) => {
   sendSuccess(req, res, await patientAuthService.requestOtp(req.body.phone, ctx(req)));

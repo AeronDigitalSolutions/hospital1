@@ -1,0 +1,125 @@
+export interface SessionUser {
+  id: string;
+  fullName: string;
+  patientId?: string | null;
+  roles: string[];
+}
+
+export interface LoginResult {
+  user: SessionUser;
+  tokens: { accessToken: string; refreshToken: string; expiresIn: number };
+}
+
+export type OtpVerifyResult =
+  | { status: 'SIGNED_IN'; session: LoginResult }
+  | {
+      status: 'REGISTRATION_REQUIRED';
+      registrationToken: string;
+      selfRegistrationAllowed: boolean;
+      existingRecords: Array<{ patientId: string; name: string; uhidLast4: string; gender: string }>;
+    };
+
+export interface Profile {
+  id: string;
+  uhid: string;
+  fullName: string;
+  gender: string;
+  dateOfBirth: string;
+  ageYears: number;
+  bloodGroup: string;
+  phone?: string;
+  abhaNumber: string | null;
+  allergies: Array<{ allergen: string; severity: string }>;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface Doctor {
+  id: string;
+  name: string;
+  specialization: string;
+  qualifications: string;
+  room: string | null;
+  consultationFee: number;
+  departmentId: string;
+  departmentName: string;
+}
+
+export interface Slot {
+  time: string;
+  slotStart: string;
+  available: boolean;
+}
+
+export interface Appointment {
+  id: string;
+  appointmentNumber: string;
+  tokenNumber: number;
+  status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_CONSULTATION' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+  date: string;
+  time: string;
+  slotStart: string;
+  reason: string;
+  encounterId: string | null;
+  cancelReason: string | null;
+  doctor: { id: string; name: string; specialization: string; room: string | null; departmentName: string };
+}
+
+export interface QueueStatus {
+  status: Appointment['status'];
+  yourToken: number;
+  nowServing: number | null;
+  patientsAhead: number;
+}
+
+export interface Visit {
+  id: string;
+  encounterNumber: string;
+  type: string;
+  status: string;
+  department: string;
+  reasonForVisit: string;
+  date: string;
+  doctorName: string | null;
+}
+
+export interface PrescriptionItem {
+  medicineName: string;
+  dosage: string;
+  frequency: string;
+  durationDays: number;
+  route: string;
+  instructions: string | null;
+}
+
+export interface Prescription {
+  id: string;
+  prescriptionNumber: string;
+  encounterId: string;
+  createdAt: string;
+  notes: string | null;
+  items: PrescriptionItem[];
+}
+
+export interface VisitDetail {
+  encounter: { id: string; encounterNumber: string; status: string; department: string; startTime: string; doctor: { name: string } | null };
+  vitals: Array<{
+    recordedAt: string;
+    heartRate: number | null;
+    bloodPressureSystolic: number | null;
+    bloodPressureDiastolic: number | null;
+    temperature: number | null;
+    spo2: number | null;
+    weightKg: number | null;
+    bmi: number | null;
+  }>;
+  chiefComplaint: string | null;
+  diagnoses: Array<{ id: string; icd10Code: string; name: string; type: string }>;
+  prescriptions: Prescription[];
+  advice: string | null;
+  followUpDate: string | null;
+}

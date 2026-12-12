@@ -12,6 +12,11 @@ export function rateLimit(options: {
   max: number;
   keyPrefix: string;
   keyFromBody?: string;
+  /**
+   * Separate, usually higher, limit per IP when a body key is used. Many users can share one
+   * public IP (mobile carrier NAT, hospital Wi-Fi), so the per-identity limit is the strict one.
+   */
+  maxPerIp?: number;
   message?: string;
 }) {
   const hits = new Map<string, { count: number; resetAt: number }>();
@@ -26,17 +31,17 @@ export function rateLimit(options: {
       options.keyFromBody && typeof req.body?.[options.keyFromBody] === 'string'
         ? String(req.body[options.keyFromBody]).trim().toLowerCase().slice(0, 200)
         : '';
-    const keys = [`${options.keyPrefix}:ip:${req.ip}`];
-    if (bodyKey) keys.push(`${options.keyPrefix}:id:${bodyKey}`);
+    const keys: Array<[string, number]> = [[`${options.keyPrefix}:ip:${req.ip}`, options.maxPerIp ?? options.max]];
+    if (bodyKey) keys.push([`${options.keyPrefix}:id:${bodyKey}`, options.max]);
 
-    for (const key of keys) {
+    for (const [key, max] of keys) {
       const entry = hits.get(key);
       if (!entry || entry.resetAt <= now) {
         hits.set(key, { count: 1, resetAt: now + options.windowMs });
         continue;
       }
       entry.count += 1;
-      if (entry.count > options.max) {
+      if (entry.count > max) {
         res.setHeader('Retry-After', Math.ceil((entry.resetAt - now) / 1000));
         return next(new TooManyRequestsError(options.message));
       }
