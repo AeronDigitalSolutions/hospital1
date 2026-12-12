@@ -100,6 +100,20 @@ npx eas-cli@latest build --platform ios --profile production
 5. Attach the hospital's authorisation letter (Guideline 5.1.1 / 1.4.1 for medical apps).
 6. Upload with `npx eas-cli submit --platform ios`, wait for processing, add to the version, submit.
 
+## 5a. Payments, push and reports: store notes
+
+- **Payments**: consultation fees are for a real-world service, so both stores allow an external
+  payment gateway (Razorpay) instead of in-app purchase (Apple guideline 3.1.3(e)/(f), Google
+  Payments policy for physical goods and services). Card/UPI details are entered on Razorpay's
+  page; the app never sees them. In the Data safety form, "Financial info" is **not** collected by
+  the app; mention Razorpay as a payment processor in the privacy policy.
+- **Push notifications**: Android 13+ and iOS ask the patient for permission on first sign-in.
+  Notifications never contain results or diagnoses, only "your report is ready".
+- **Reports**: the app shows lab results only after a second person has verified them, and a
+  note to discuss results with the doctor. Do not describe the app as giving medical advice.
+- Before submitting, test a real Razorpay **test-mode** payment end to end (test keys, webhook
+  pointing at a staging server), then switch to live keys.
+
 ## 6. Store listing text (edit as needed)
 
 **Name:** Chikitsaalye – UPUMS Patient
@@ -111,6 +125,8 @@ npx eas-cli@latest build --platform ios --profile production
 > • Book OPD appointments with hospital doctors
 > • See your token number and how many patients are ahead of you
 > • View visit summaries, diagnoses and prescriptions
+> • See your lab and X-ray/scan reports when they are ready, with notifications
+> • Pay consultation fees securely online
 > • Keep your hospital ID (UHID) on your phone
 > Your data is stored securely on the hospital's servers in India and is never sold or used for advertising.
 

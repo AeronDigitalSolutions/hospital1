@@ -42,6 +42,7 @@ export interface AppointmentRow {
   source: string;
   encounterId: string | null;
   checkedInAt: string | null;
+  payment: { status: string; invoiceNumber: string; amount: number } | null;
   patient: { id: string; uhid: string; name: string; gender: string };
   doctor: { id: string; name: string; departmentName: string; room: string | null };
 }

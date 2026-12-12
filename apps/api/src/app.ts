@@ -7,6 +7,7 @@ import { auditLoggerMiddleware } from './middleware/audit-logger.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { NotFoundError, ForbiddenError } from './middleware/errors.js';
 import { v1Router } from './routes/v1.js';
+import { paymentsGatewayRouter } from './modules/payments/payments.routes.js';
 
 export function createApp(): Express {
   const app = express();
@@ -41,12 +42,16 @@ export function createApp(): Express {
     })
   );
 
+  // Payment gateway webhooks need the raw request body for signature checks, so they are
+  // mounted before the JSON parser. They authenticate by signature, not by user login.
+  app.use(requestIdMiddleware);
+  app.use(`${API_VERSION_PREFIX}/payments`, paymentsGatewayRouter);
+
   // Parsing Middleware (clinical JSON payloads are small; uploads will use a dedicated endpoint)
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
-  // Request Tracking & Audit
-  app.use(requestIdMiddleware);
+  // Audit
   app.use(auditLoggerMiddleware);
 
   // Never let browsers or proxies cache API responses that may contain patient data.

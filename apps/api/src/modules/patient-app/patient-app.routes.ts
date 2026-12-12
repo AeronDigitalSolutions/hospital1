@@ -15,6 +15,7 @@ import { labService, toLabOrderDto } from '../lab/lab.service.js';
 import { radiologyService, toRadiologyDto } from '../radiology/radiology.service.js';
 import { listNotifications, markRead, registerPushToken, unregisterPushToken } from '../notifications/notifications.service.js';
 import { ValidationError } from '../../middleware/errors.js';
+import { paymentsService } from '../payments/payments.service.js';
 import { prisma } from '@chikitsaalye/database';
 import { authenticate } from '../../middleware/auth.js';
 import { validateBody, validateQuery } from '../../middleware/validate.js';
@@ -135,6 +136,14 @@ meRouter.post('/appointments/:id/cancel', validateBody(cancelAppointmentSchema),
 }));
 meRouter.post('/appointments/:id/reschedule', validateBody(rescheduleAppointmentSchema), wrap(async (req, res) => {
   sendSuccess(req, res, await appointmentsService.reschedule(req.params.id, req.body.date, req.body.time, req.auth, { patientId: pid(req) }));
+}));
+
+// Online payment of the consultation fee
+meRouter.get('/appointments/:id/payment', wrap(async (req, res) => {
+  sendSuccess(req, res, { ...(await paymentsService.status(req.params.id, pid(req))), onlinePaymentEnabled: paymentsService.enabled });
+}));
+meRouter.post('/appointments/:id/payment', wrap(async (req, res) => {
+  sendSuccess(req, res, await paymentsService.startPayment(req.params.id, pid(req), req.auth), 201);
 }));
 
 // Visits & prescriptions (read-only)

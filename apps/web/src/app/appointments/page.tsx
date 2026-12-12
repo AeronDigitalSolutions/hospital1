@@ -171,6 +171,11 @@ export default function AppointmentDeskPage() {
                       <td className="px-4 py-2 text-slate-700 max-w-xs truncate" title={r.reason}>{r.reason}</td>
                       <td className="px-4 py-2">
                         <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${STATUS_STYLE[r.status]}`}>{STATUS_LABEL[r.status]}</span>
+                        {r.payment?.status === 'PAID' && (
+                          <span className="ml-1 text-xs font-semibold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200" title={r.payment.invoiceNumber}>
+                            Paid online ₹{r.payment.amount}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-2 text-right whitespace-nowrap space-x-2">
                         {canUpdate && r.status === 'SCHEDULED' && isToday && (

@@ -163,3 +163,15 @@ export interface AppNotification {
   read: boolean;
   createdAt: string;
 }
+
+export interface PaymentStatus {
+  appointmentId: string;
+  required: boolean;
+  amount: number;
+  currency: 'INR';
+  status: 'NOT_REQUIRED' | 'UNPAID' | 'PAID';
+  invoiceNumber: string | null;
+  receiptNumber: string | null;
+  paidAt: string | null;
+  onlinePaymentEnabled: boolean;
+}

@@ -37,6 +37,7 @@ const appointmentInclude = {
       department: { select: { name: true } },
     },
   },
+  invoice: { select: { status: true, invoiceNumber: true, payableAmount: true } },
 } satisfies Prisma.AppointmentInclude;
 
 type AppointmentRow = Prisma.AppointmentGetPayload<{ include: typeof appointmentInclude }>;
@@ -62,6 +63,9 @@ export function toAppointmentDto(a: AppointmentRow) {
     completedAt: a.completedAt?.toISOString() ?? null,
     cancelledAt: a.cancelledAt?.toISOString() ?? null,
     cancelReason: a.cancelReason,
+    payment: a.invoice
+      ? { status: a.invoice.status, invoiceNumber: a.invoice.invoiceNumber, amount: Number(a.invoice.payableAmount) }
+      : null,
     patient: {
       id: a.patient.id,
       uhid: a.patient.uhid,
@@ -422,6 +426,10 @@ export class AppointmentsService {
     if (options.patientId && new Date(appt.slotStart).getTime() <= Date.now()) {
       throw new ConflictError('This appointment has already started. Please contact the hospital.');
     }
+    const paid = appt.payment?.status === 'PAID';
+    if (options.patientId && paid) {
+      throw new ConflictError('This appointment has been paid for. Please contact the hospital to cancel it and arrange a refund.');
+    }
     await this.transition(appt.id, ['SCHEDULED'], { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason });
     await auditService.logEvent({
       actor: actor(auth),
@@ -429,7 +437,8 @@ export class AppointmentsService {
       resource: 'Appointment',
       resourceId: appt.id,
       requestId: auth?.requestId || 'req_unknown',
-      metadata: { appointmentNumber: appt.appointmentNumber, reason },
+      // Refunds are handled by the billing counter until the billing module is built.
+      metadata: { appointmentNumber: appt.appointmentNumber, reason, ...(paid ? { refundDue: true, invoiceNumber: appt.payment!.invoiceNumber } : {}) },
     });
     if (!options.patientId) {
       await notify(
@@ -454,10 +463,13 @@ export class AppointmentsService {
     // so the patient never ends up with no appointment.
     await this.transition(appt.id, ['SCHEDULED'], { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: 'Rescheduled' });
     try {
-      const fresh = await this.book(
+      let fresh = await this.book(
         { patientId: appt.patient.id, doctorId: appt.doctor.id, date, time, reason: appt.reason },
         { source: appt.source === 'APP' ? 'APP' : 'DESK', auth }
       );
+      // A payment (or pending invoice) follows the booking to its new slot.
+      const moved = await prisma.invoice.updateMany({ where: { appointmentId: appt.id }, data: { appointmentId: fresh.id } });
+      if (moved.count) fresh = await this.get(fresh.id);
       await auditService.logEvent({
         actor: actor(auth),
         action: 'APPOINTMENT_RESCHEDULED',

@@ -125,6 +125,15 @@ const envSchema = z
     PUSH_PROVIDER: z.enum(['none', 'console', 'expo']).default('console'),
     /** Optional: Expo access token if "enhanced push security" is enabled for the project. */
     EXPO_ACCESS_TOKEN: z.string().optional(),
+    // Online payments (patient app)
+    /** 'none' disables online payment; 'razorpay' is live; 'mock' simulates payment (development/test only). */
+    PAYMENT_PROVIDER: z.enum(['none', 'mock', 'razorpay']).default('none'),
+    RAZORPAY_KEY_ID: z.string().optional(),
+    RAZORPAY_KEY_SECRET: z.string().optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+    /** Public HTTPS address of this server, used for payment return URLs (e.g. https://hms.example.org). */
+    PUBLIC_BASE_URL: z.string().url().optional(),
+
     /** Allow the same lab user to enter and verify a result (default: a second person must verify). */
     LAB_ALLOW_SELF_VERIFY: z
       .string()
@@ -152,6 +161,12 @@ const envSchema = z
       }
       if (cfg.SMS_PROVIDER === 'msg91' && (!cfg.MSG91_AUTH_KEY || !cfg.MSG91_OTP_TEMPLATE_ID)) {
         ctx.addIssue({ code: 'custom', path: ['MSG91_AUTH_KEY'], message: 'MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID are required for SMS_PROVIDER=msg91' });
+      }
+      if (cfg.PAYMENT_PROVIDER === 'mock') {
+        ctx.addIssue({ code: 'custom', path: ['PAYMENT_PROVIDER'], message: "'mock' payments are not allowed in production" });
+      }
+      if (cfg.PAYMENT_PROVIDER === 'razorpay' && (!cfg.RAZORPAY_KEY_ID || !cfg.RAZORPAY_KEY_SECRET || !cfg.RAZORPAY_WEBHOOK_SECRET || !cfg.PUBLIC_BASE_URL)) {
+        ctx.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID'], message: 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET and PUBLIC_BASE_URL are required for PAYMENT_PROVIDER=razorpay' });
       }
       if (cfg.APP_REVIEW_PHONE && !cfg.APP_REVIEW_OTP) {
         ctx.addIssue({ code: 'custom', path: ['APP_REVIEW_OTP'], message: 'APP_REVIEW_OTP is required when APP_REVIEW_PHONE is set' });

@@ -15,12 +15,14 @@ What actually works end-to-end today (API + database + web), versus what is only
 | IPD admission, transfer, discharge | Not built |
 | Emergency triage | Not built |
 | Nursing, medication administration | Not built |
-| Laboratory, radiology | Not built |
 | Pharmacy, inventory | Not built |
-| Billing, payments, claims | Not built |
+| Billing (counter invoices, refunds, packages, PM-JAY/insurance claims) | Not built (phase 3) |
 | OT, ICU | Not built |
 | Notifications, integrations (ABDM / FHIR / PACS), analytics | Not built |
-| Lab and radiology reports in the patient app, push notifications, online payment | Not built (phase 2) |
+| Laboratory: ordering, sample barcodes, results with reference/critical flags, two-person verification, critical alerts | **Working** (API + lab screen + doctor view + patient app) |
+| Radiology: ordering, scheduling, accession number, reporting | **Working** (no PACS/DICOM viewer yet) |
+| Notifications: in-app list + Expo push (appointments, reports, visit summary, critical results to doctors) | **Working** |
+| Online payment of consultation fee (Razorpay payment links + signed webhook) | **Working**; refunds are handled manually at the billing counter |
 
 The web screens for the modules marked "Not built" exist as a **design preview** only. They are
 switched off unless `NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS=true`, keep sample data in the browser,

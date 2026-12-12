@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api, ApiError } from '../../lib/api';
-import type { Appointment, QueueStatus } from '../../lib/types';
+import type { Appointment, PaymentStatus, QueueStatus } from '../../lib/types';
+import * as WebBrowser from 'expo-web-browser';
 import { formatDate, formatTime, STATUS_LABEL } from '../../lib/format';
 import { Banner, Body, Button, Card, Loading, Row, Screen, Subtitle, colors } from '../../components/ui';
 
@@ -13,11 +14,14 @@ export default function AppointmentDetail() {
   const [queue, setQueue] = useState<QueueStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payment, setPayment] = useState<PaymentStatus | null>(null);
+  const [paying, setPaying] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const a = await api<Appointment>(`/me/appointments/${id}`);
       setAppt(a);
+      api<PaymentStatus>(`/me/appointments/${id}/payment`).then(setPayment).catch(() => setPayment(null));
       if (a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION') {
         setQueue(await api<QueueStatus>(`/me/appointments/${id}/queue`));
       } else {
@@ -56,6 +60,27 @@ export default function AppointmentDetail() {
     ]);
   };
 
+  /** Opens the gateway's secure page; the server learns the result from the gateway, then we re-check. */
+  const pay = async () => {
+    setError(null);
+    setPaying(true);
+    try {
+      const start = await api<{ paymentUrl: string; returnUrl: string }>(`/me/appointments/${id}/payment`, { method: 'POST', json: {} });
+      await WebBrowser.openAuthSessionAsync(start.paymentUrl, start.returnUrl);
+      // The gateway's confirmation can take a few seconds to arrive.
+      for (let i = 0; i < 6; i++) {
+        const st = await api<PaymentStatus>(`/me/appointments/${id}/payment`);
+        setPayment(st);
+        if (st.status === 'PAID') break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Payment could not be started');
+    } finally {
+      setPaying(false);
+    }
+  };
+
   if (!appt) return <Screen>{error ? <Banner>{error}</Banner> : <Loading />}</Screen>;
 
   const upcoming = appt.status === 'SCHEDULED' && new Date(appt.slotStart).getTime() > Date.now();
@@ -92,13 +117,31 @@ export default function AppointmentDetail() {
         {appt.cancelReason && <Row label="Cancelled" value={appt.cancelReason} />}
       </Card>
 
+      {payment?.required && (
+        <>
+          <Subtitle>Consultation fee</Subtitle>
+          <Card>
+            <Row label="Amount" value={`₹${payment.amount}`} />
+            <Row label="Status" value={payment.status === 'PAID' ? 'Paid' : 'Not paid'} />
+            {payment.receiptNumber && <Row label="Receipt" value={payment.receiptNumber} />}
+            {payment.status === 'UNPAID' && payment.onlinePaymentEnabled && (appt.status === 'SCHEDULED' || appt.status === 'CHECKED_IN') && (
+              <Button title={`Pay ₹${payment.amount} online`} onPress={pay} loading={paying} />
+            )}
+            {payment.status === 'UNPAID' && !payment.onlinePaymentEnabled && <Body muted>Please pay at the hospital counter.</Body>}
+          </Card>
+        </>
+      )}
+
       {appt.status === 'SCHEDULED' && (
         <Banner kind="info">On the day, show your UHID or this booking number at the registration counter to check in.</Banner>
       )}
       {appt.status === 'COMPLETED' && appt.encounterId && (
         <Button title="View visit summary" onPress={() => router.push(`/visit/${appt.encounterId}`)} />
       )}
-      {upcoming && <Button title="Cancel appointment" variant="danger" onPress={cancel} loading={busy} />}
+      {upcoming && payment?.status !== 'PAID' && <Button title="Cancel appointment" variant="danger" onPress={cancel} loading={busy} />}
+      {upcoming && payment?.status === 'PAID' && (
+        <Body muted style={{ marginTop: 8 }}>To cancel a paid appointment and get a refund, please contact the hospital.</Body>
+      )}
     </Screen>
   );
 }

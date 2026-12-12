@@ -1145,6 +1145,7 @@ model Appointment {
 
   patient           Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
   doctor            DoctorProfile     @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  invoice           Invoice?
 
   @@unique([doctorId, appointmentDate, tokenNumber])
   @@index([patientId])
@@ -1612,12 +1613,15 @@ model Invoice {
   paidAmount     Decimal              @default(0) @db.Decimal(12, 2)
   status         String               @default("PENDING") // PENDING, PARTIALLY_PAID, PAID, CANCELLED
   schemeCode     String?              // e.g. "SCH-PMJAY"
+  appointmentId  String?              @unique // consultation-fee invoice for an appointment
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
   patient        Patient              @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  appointment    Appointment?         @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
   items          InvoiceItem[]
   payments       PaymentTransaction[]
+  onlineAttempts OnlinePaymentAttempt[]
 
   @@index([patientId])
   @@index([status])
@@ -1645,7 +1649,7 @@ model PaymentTransaction {
   invoiceId            String
   amount               Decimal  @db.Decimal(12, 2)
   paymentMethod        String   // CASH, CARD, UPI, SCHEME_PMJAY, TPA_INSURANCE
-  transactionReference String?
+  transactionReference String?  @unique // gateway payment id: makes webhook/callback recording idempotent
   collectedById        String
   paidAt               DateTime @default(now())
 
@@ -1653,4 +1657,24 @@ model PaymentTransaction {
 
   @@index([invoiceId])
   @@map("payment_transactions")
+}
+
+/// A payment link / checkout created with the online payment gateway for an invoice.
+model OnlinePaymentAttempt {
+  id                String    @id @default(uuid())
+  invoiceId         String
+  provider          String    // razorpay, mock
+  providerLinkId    String    @unique
+  paymentUrl        String
+  amount            Decimal   @db.Decimal(12, 2)
+  status            String    @default("CREATED") // CREATED, PAID, EXPIRED, CANCELLED
+  providerPaymentId String?
+  expiresAt         DateTime
+  paidAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  invoice           Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("online_payment_attempts")
 }
