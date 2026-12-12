@@ -73,7 +73,7 @@ describe('Security & persistence hardening', () => {
     });
 
     it('unbuilt modules enforce module permissions', async () => {
-      const res = await request(app).get('/api/v1/lab').set('Authorization', `Bearer ${regDeskToken}`);
+      const res = await request(app).get('/api/v1/pharmacy').set('Authorization', `Bearer ${regDeskToken}`);
       expect(res.status).toBe(403);
     });
   });
