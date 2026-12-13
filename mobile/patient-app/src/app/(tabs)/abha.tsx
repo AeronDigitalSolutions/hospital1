@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { abhaApi, errorText, useAbha, type PhrProfile } from '../../lib/abha';
+import { abhaApi, useAbha, useAbhaCached, type PhrProfile } from '../../lib/abha';
+import { SyncNote } from '../../components/offline';
 import { Banner, Body, Button, Card, Loading, Screen, StatusPill, Subtitle, Title, colors } from '../../components/ui';
 import { MenuRow } from '../../components/abha';
 
@@ -9,17 +10,14 @@ import { MenuRow } from '../../components/abha';
 export default function AbhaHome() {
   const router = useRouter();
   const { ready, active, profiles, switchTo, signOut } = useAbha();
-  const [profile, setProfile] = useState<PhrProfile | null>(null);
+  const pq = useAbhaCached<PhrProfile>('/profile');
+  const profile = pq.data;
   const [pending, setPending] = useState<{ consents: number; subscriptions: number }>({ consents: 0, subscriptions: 0 });
-  const [error, setError] = useState<string | null>(null);
+  const error = pq.error;
 
   useFocusEffect(
     useCallback(() => {
       if (!active) return;
-      setError(null);
-      abhaApi<PhrProfile>('/profile')
-        .then(setProfile)
-        .catch((e) => setError(errorText(e)));
       Promise.all([abhaApi<unknown[]>('/consents/requests?status=REQUESTED'), abhaApi<unknown[]>('/subscriptions/requests?status=REQUESTED')])
         .then(([c, s]) => setPending({ consents: c.length, subscriptions: s.length }))
         .catch(() => undefined);
@@ -59,7 +57,8 @@ export default function AbhaHome() {
   }
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={pq.refresh}>
+      <SyncNote offline={pq.offline} savedAt={pq.savedAt} />
       <Card>
         <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text }}>{profile?.fullName ?? active.name}</Text>
         <Body muted>{active.abhaAddress}</Body>

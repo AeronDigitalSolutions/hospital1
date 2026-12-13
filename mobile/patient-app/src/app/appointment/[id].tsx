@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api, ApiError } from '../../lib/api';
+import { apiOrSaved } from '../../lib/useCached';
+import { sendOrQueue } from '../../lib/outbox';
+import { OutboxNote, SyncNote } from '../../components/offline';
 import type { Appointment, PaymentStatus, QueueStatus } from '../../lib/types';
 import * as WebBrowser from 'expo-web-browser';
 import { formatDate, formatTime, STATUS_LABEL } from '../../lib/format';
@@ -16,14 +19,20 @@ export default function AppointmentDetail() {
   const [busy, setBusy] = useState(false);
   const [payment, setPayment] = useState<PaymentStatus | null>(null);
   const [paying, setPaying] = useState(false);
+  const [saved, setSaved] = useState<{ offline: boolean; savedAt: number | null }>({ offline: false, savedAt: null });
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const a = await api<Appointment>(`/me/appointments/${id}`);
+      const r = await apiOrSaved<Appointment>(`/me/appointments/${id}`);
+      const a = r.data;
       setAppt(a);
-      api<PaymentStatus>(`/me/appointments/${id}/payment`).then(setPayment).catch(() => setPayment(null));
+      setSaved({ offline: r.offline, savedAt: r.savedAt });
+      // With no signal the saved token and details stay on screen; the live queue waits.
+      if (r.offline) return;
+      apiOrSaved<PaymentStatus>(`/me/appointments/${id}/payment`).then((x) => setPayment(x.data)).catch(() => setPayment(null));
       if (a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION') {
-        setQueue(await api<QueueStatus>(`/me/appointments/${id}/queue`));
+        setQueue(await api<QueueStatus>(`/me/appointments/${id}/queue`, { retries: 0 }).catch(() => null));
       } else {
         setQueue(null);
       }
@@ -48,8 +57,9 @@ export default function AppointmentDetail() {
         onPress: async () => {
           setBusy(true);
           try {
-            await api(`/me/appointments/${id}/cancel`, { method: 'POST', json: { reason: 'Cancelled by patient in app' } });
-            await load();
+            const r = await sendOrQueue({ path: `/me/appointments/${id}/cancel`, method: 'POST', json: { reason: 'Cancelled by patient in app' }, label: 'Cancel appointment' });
+            if (r.queued) setNotice('No internet. The cancellation will be sent as soon as you are back online.');
+            else await load();
           } catch (e) {
             setError(e instanceof ApiError ? e.message : 'Could not cancel');
           } finally {
@@ -86,7 +96,10 @@ export default function AppointmentDetail() {
   const upcoming = appt.status === 'SCHEDULED' && new Date(appt.slotStart).getTime() > Date.now();
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={load}>
+      <SyncNote offline={saved.offline} savedAt={saved.savedAt} />
+      <OutboxNote />
+      {notice && <Banner kind="info">{notice}</Banner>}
       {error && <Banner>{error}</Banner>}
       <Card style={{ alignItems: 'center' }}>
         <Text style={{ color: colors.muted }}>Your token</Text>
@@ -100,7 +113,7 @@ export default function AppointmentDetail() {
         <Card style={{ backgroundColor: colors.primarySoft, borderColor: colors.primarySoft }}>
           <Row label="Now serving" value={queue.nowServing ?? 'Not started'} />
           <Row label="Patients before you" value={queue.patientsAhead} />
-          <Body muted style={{ marginTop: 6, fontSize: 13 }}>Updates every 30 seconds. Pull down on Home to refresh.</Body>
+          <Body muted style={{ marginTop: 6, fontSize: 13 }}>Updates every 30 seconds. Pull down to refresh.</Body>
         </Card>
       )}
       {appt.status === 'IN_CONSULTATION' && <Banner kind="success">Please go to the doctor's room now.</Banner>}

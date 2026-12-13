@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, ApiError } from './api';
+import { api, ApiError, type ApiInit } from './api';
+import { clearCache } from './cache';
+import { useCached } from './useCached';
 import { secureStorage } from './storage';
 
 /**
@@ -65,7 +67,7 @@ async function currentToken(): Promise<string | null> {
  * Calls /me/abha/<path> as the active ABHA address. When ABDM says the session ended, it
  * refreshes once and retries; if that fails the person is asked to sign in again.
  */
-export async function abhaApi<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+export async function abhaApi<T>(path: string, init: ApiInit = {}): Promise<T> {
   const call = async (token: string | null) =>
     api<T>(`/me/abha${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), ...(token ? { 'X-ABHA-Token': token } : {}) } });
   const token = await currentToken();
@@ -83,7 +85,21 @@ export async function abhaApi<T>(path: string, init: RequestInit & { json?: unkn
 }
 
 /** Calls that need no ABHA session (sign-in, registration, lookups). */
-export const abhaPublic = <T,>(path: string, init: RequestInit & { json?: unknown } = {}) => api<T>(`/me/abha${path}`, init);
+export const abhaPublic = <T,>(path: string, init: ApiInit = {}) => api<T>(`/me/abha${path}`, init);
+
+const abhaCacheScope = (address: string) => `abha:${address}`;
+
+/**
+ * Offline-first read of an ABHA call for the active profile (profile, card, linked
+ * hospitals, fetched records). Saved copies are per ABHA address and deleted at sign-out.
+ */
+export function useAbhaCached<T>(path: string | null) {
+  const { active } = useAbha();
+  return useCached<T>(active && path ? path : null, {
+    keyPrefix: active ? abhaCacheScope(active.abhaAddress) : 'abha',
+    fetcher: (p, key) => abhaApi<T>(p, { cacheKey: key }),
+  });
+}
 
 /** Auto-approval ids we created, per subscription (ABDM has no list call for them). */
 export async function rememberAutoApproval(subscriptionId: string, autoApprovalId: string) {
@@ -173,6 +189,7 @@ export function AbhaProvider({ children }: { children: React.ReactNode }) {
     if (t) await api('/me/abha/session/logout', { method: 'POST', headers: { 'X-ABHA-Token': t } }).catch(() => undefined);
     tokens.delete(target);
     await secureStorage.remove(rtKey(target));
+    await clearCache(abhaCacheScope(target));
     const list = (await readList()).filter((p) => p.abhaAddress !== target);
     await writeList(list);
     setProfiles(list);
@@ -242,12 +259,14 @@ export interface GatewayRequest {
 /** Polls an asynchronous gateway request (discover, link, share) until it is answered. */
 export async function waitForAnswer(id: string, maxMs = 65_000): Promise<GatewayRequest> {
   const end = Date.now() + maxMs;
-  let delay = 600;
+  // Hospitals usually answer in a few seconds; checking every 2-8 s keeps this cheap on 2G
+  // (each check is a few hundred bytes) without making the person wait much longer.
+  let delay = 2000;
   for (;;) {
-    const r = await abhaApi<GatewayRequest>(`/requests/${id}`);
-    if (r.status !== 'PENDING' || Date.now() > end) return r;
     await new Promise((res) => setTimeout(res, delay));
-    delay = Math.min(delay * 1.5, 3000);
+    const r = await abhaApi<GatewayRequest>(`/requests/${id}`, { retries: 1 });
+    if (r.status !== 'PENDING' || Date.now() > end) return r;
+    delay = Math.min(delay * 1.5, 8000);
   }
 }
 

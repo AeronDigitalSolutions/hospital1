@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { api, ApiError } from '../../../lib/api';
+import { useCached } from '../../../lib/useCached';
+import { SyncNote } from '../../../components/offline';
 import type { LabReport } from '../../../lib/types';
 import { formatInstantDate } from '../../../lib/format';
 import { Banner, Body, Card, Loading, Screen, Subtitle, colors } from '../../../components/ui';
@@ -17,19 +18,14 @@ const FLAG: Record<string, { label: string; color: string }> = {
 
 export default function LabReportScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [report, setReport] = useState<LabReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<LabReport>(`/me/reports/lab/${id}`)
-      .then(setReport)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load the report'));
-  }, [id]);
+  const q = useCached<LabReport>(id ? `/me/reports/lab/${id}` : null);
+  const { data: report, error } = q;
 
   if (!report) return <Screen>{error ? <Banner>{error}</Banner> : <Loading />}</Screen>;
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={q.refresh}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       <Body muted>
         {report.orderNumber} · ordered {formatInstantDate(report.createdAt)}
       </Body>

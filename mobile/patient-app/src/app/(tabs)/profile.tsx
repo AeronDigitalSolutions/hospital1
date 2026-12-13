@@ -5,12 +5,19 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../lib/auth';
 import { HOSPITAL_NAME, PRIVACY_POLICY_URL, SUPPORT_PHONE } from '../../lib/config';
 import { formatDate, titleCase } from '../../lib/format';
-import { Body, Button, Card, Loading, Row, Screen, Subtitle } from '../../components/ui';
+import { Banner, Body, Button, Card, Row, Screen, Subtitle } from '../../components/ui';
 
 export default function Profile() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
-  if (!profile) return <Screen><Loading /></Screen>;
+  if (!profile) {
+    return (
+      <Screen>
+        <Banner kind="warning">Your profile will appear once the phone is back online.</Banner>
+        <Button title="Sign out" variant="secondary" onPress={signOut} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>

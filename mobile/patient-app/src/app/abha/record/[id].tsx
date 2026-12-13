@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { abhaApi, errorText, formatIsoDate } from '../../../lib/abha';
+import { formatIsoDate, useAbhaCached } from '../../../lib/abha';
+import { SyncNote } from '../../../components/offline';
 import { Banner, Body, Card, Loading, Row, Screen, Subtitle, colors } from '../../../components/ui';
 
 interface Detail {
@@ -16,11 +17,10 @@ interface Detail {
 /** One fetched health record (FHIR document), shown as its sections; attachments are listed. */
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [r, setR] = useState<Detail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    abhaApi<Detail>(`/records/${id}`).then(setR).catch((e) => setError(errorText(e)));
-  }, [id]);
+  const q = useAbhaCached<Detail>(id ? `/records/${id}` : null);
+  const expired = Boolean(q.data?.availableUntil && new Date(q.data.availableUntil).getTime() <= Date.now());
+  const r = expired ? null : q.data;
+  const error = expired ? 'This record is no longer available: the consent to keep it has ended.' : q.error;
 
   if (error) return <Screen><Banner>{error}</Banner></Screen>;
   if (!r) return <Screen><Loading /></Screen>;
@@ -37,6 +37,7 @@ export default function RecordDetail() {
 
   return (
     <Screen>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       <Text style={{ fontSize: 20, fontWeight: '700', color: colors.text }}>{r.summary.title}</Text>
       <Card>
         <Row label="Hospital" value={r.summary.facility ?? r.hipId} />

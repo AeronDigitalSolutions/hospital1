@@ -1,27 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Text } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { api, ApiError } from '../../lib/api';
+import { useCached } from '../../lib/useCached';
+import { SyncNote } from '../../components/offline';
 import type { VisitDetail } from '../../lib/types';
 import { formatDate, formatInstantDate } from '../../lib/format';
 import { Banner, Body, Card, Loading, Row, Screen, Subtitle, colors } from '../../components/ui';
 
 export default function VisitSummary() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [visit, setVisit] = useState<VisitDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<VisitDetail>(`/me/visits/${id}`)
-      .then(setVisit)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load the visit'));
-  }, [id]);
+  const q = useCached<VisitDetail>(id ? `/me/visits/${id}` : null);
+  const { data: visit, error } = q;
 
   if (!visit) return <Screen>{error ? <Banner>{error}</Banner> : <Loading />}</Screen>;
   const v = visit.vitals[0];
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={q.refresh}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       <Card>
         <Row label="Date" value={formatInstantDate(visit.encounter.startTime)} />
         <Row label="Department" value={visit.encounter.department} />

@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { abhaApi, errorText, HI_TYPE_LABELS } from '../../lib/abha';
+import { useRouter } from 'expo-router';
+import { abhaApi, errorText, HI_TYPE_LABELS, useAbhaCached } from '../../lib/abha';
+import { SyncNote } from '../../components/offline';
 import { Banner, Body, Button, Card, Loading, Screen, colors } from '../../components/ui';
 import { InfoNote } from '../../components/abha';
 
@@ -10,16 +11,14 @@ interface Facility { hipId: string; hipName: string; patientReference: string | 
 /** P2 Linked facilities with "Pull records" (P3: consent request as HIU, then the data transfer). */
 export default function Facilities() {
   const router = useRouter();
-  const [list, setList] = useState<Facility[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const q = useAbhaCached<Facility[]>('/links');
+  const list = q.data;
+  const [actionError, setError] = useState<string | null>(null);
+  const error = actionError ?? q.error;
   const [pulled, setPulled] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    setError(null);
-    abhaApi<Facility[]>('/links').then(setList).catch((e) => setError(errorText(e)));
-  }, []);
-  useFocusEffect(load);
+  const load = q.refresh;
 
   const pull = async (f: Facility) => {
     setBusy(f.hipId);
@@ -39,6 +38,7 @@ export default function Facilities() {
 
   return (
     <Screen refreshing={false} onRefresh={load}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       {error && <Banner>{error}</Banner>}
       <InfoNote>Fetching records may take some time: the hospital sends them after you approve the request. They then appear in My health records.</InfoNote>
       {!list && !error && <Loading />}

@@ -1,24 +1,19 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { api, ApiError } from '../lib/api';
+import { useRouter } from 'expo-router';
+import { useCached } from '../lib/useCached';
+import { SyncNote } from '../components/offline';
 import type { Admission } from '../lib/types';
 import { Banner, Body, Card, Loading, Screen, StatusPill, colors } from '../components/ui';
 import { ADMISSION_STATUS } from '../lib/format';
 
 export default function StaysScreen() {
   const router = useRouter();
-  const [rows, setRows] = useState<Admission[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useFocusEffect(
-    useCallback(() => {
-      api<Admission[]>('/me/admissions')
-        .then(setRows)
-        .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load your hospital stays'));
-    }, [])
-  );
+  const q = useCached<Admission[]>('/me/admissions');
+  const { data: rows, error } = q;
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={q.refresh}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       {error && <Banner>{error}</Banner>}
       {!rows && !error && <Loading />}
       {rows?.length === 0 && <Card><Body muted>You have no hospital stays.</Body></Card>}

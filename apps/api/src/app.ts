@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env, API_VERSION_PREFIX } from '@chikitsaalye/config';
 import { requestIdMiddleware } from './middleware/request-id.js';
+import { compressionMiddleware } from './middleware/compression.js';
 import { auditLoggerMiddleware } from './middleware/audit-logger.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { NotFoundError, ForbiddenError } from './middleware/errors.js';
@@ -38,7 +39,8 @@ export function createApp(): Express {
       },
       credentials: !allowAny,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key', 'X-ABHA-Token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key', 'X-ABHA-Token', 'If-None-Match'],
+      exposedHeaders: ['ETag', 'X-Request-Id'],
       maxAge: 600,
     })
   );
@@ -46,6 +48,10 @@ export function createApp(): Express {
   // Payment gateway webhooks need the raw request body for signature checks, so they are
   // mounted before the JSON parser. They authenticate by signature, not by user login.
   app.use(requestIdMiddleware);
+  // Small responses matter on 2G: compress JSON (brotli or gzip). ETags (Express default) let
+  // the app re-check a list it already has for a few hundred bytes (304 Not Modified).
+  app.use(compressionMiddleware());
+  app.set('etag', 'strong');
   app.use(`${API_VERSION_PREFIX}/payments`, paymentsGatewayRouter);
   // ABDM health-record pushes can exceed the general 1 MB body limit.
   app.use(`${API_VERSION_PREFIX}/abdm/hiu/data-push`, abdmDataPushRouter);

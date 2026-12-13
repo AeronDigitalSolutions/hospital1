@@ -3,6 +3,8 @@ import { Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { api, ApiError } from '../../lib/api';
+import { apiOrSaved } from '../../lib/useCached';
+import { SyncNote } from '../../components/offline';
 import type { Bill } from '../../lib/types';
 import { Banner, Body, Button, Card, Loading, Row, Screen, StatusPill, Subtitle, colors } from '../../components/ui';
 import { BILL_STATUS, rupees } from '../../lib/format';
@@ -12,12 +14,14 @@ export default function BillDetail() {
   const [bill, setBill] = useState<Bill | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  const [saved, setSaved] = useState<{ offline: boolean; savedAt: number | null }>({ offline: false, savedAt: null });
 
   const load = useCallback(async () => {
     try {
-      const b = await api<Bill>(`/me/bills/${id}`);
-      setBill(b);
-      return b;
+      const r = await apiOrSaved<Bill>(`/me/bills/${id}`);
+      setBill(r.data);
+      setSaved({ offline: r.offline, savedAt: r.savedAt });
+      return r.offline ? null : r.data;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load the bill');
       return null;
@@ -51,6 +55,7 @@ export default function BillDetail() {
 
   return (
     <Screen>
+      <SyncNote offline={saved.offline} savedAt={saved.savedAt} />
       {error && <Banner>{error}</Banner>}
       <Card style={{ alignItems: 'center' }}>
         <Text style={{ color: colors.muted }}>{bill.invoiceNumber}</Text>

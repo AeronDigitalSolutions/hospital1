@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { api, ApiError } from '../../lib/api';
+import { ApiError } from '../../lib/api';
+import { apiOrSaved } from '../../lib/useCached';
+import { SyncNote } from '../../components/offline';
 import type { Admission, DischargeSummary } from '../../lib/types';
 import { Banner, Body, Button, Card, Loading, Row, Screen, StatusPill, Subtitle, colors } from '../../components/ui';
 import { ADMISSION_STATUS, rupees } from '../../lib/format';
@@ -14,13 +16,16 @@ export default function AdmissionDetail() {
   const [a, setA] = useState<Admission | null>(null);
   const [summary, setSummary] = useState<DischargeSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ offline: boolean; savedAt: number | null }>({ offline: false, savedAt: null });
 
   const load = useCallback(async () => {
     try {
-      const adm = await api<Admission>(`/me/admissions/${id}`);
+      const r = await apiOrSaved<Admission>(`/me/admissions/${id}`);
+      const adm = r.data;
       setA(adm);
+      setSaved({ offline: r.offline, savedAt: r.savedAt });
       if (adm.status === 'DISCHARGED') {
-        setSummary(await api<DischargeSummary>(`/me/admissions/${id}/discharge-summary`).catch(() => null));
+        setSummary(await apiOrSaved<DischargeSummary>(`/me/admissions/${id}/discharge-summary`).then((x) => x.data).catch(() => null));
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load this hospital stay');
@@ -35,7 +40,8 @@ export default function AdmissionDetail() {
   const est = a.estimate;
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={load}>
+      <SyncNote offline={saved.offline} savedAt={saved.savedAt} />
       {error && <Banner>{error}</Banner>}
       <Card>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

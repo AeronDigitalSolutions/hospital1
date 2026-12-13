@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { api } from './api';
+import { sendOrQueue } from './outbox';
 
 let registeredToken: string | null = null;
 
@@ -36,7 +37,8 @@ export async function registerForPush(): Promise<void> {
 
     const projectId = (Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined)?.projectId;
     const { data: token } = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
-    await api('/me/push-tokens', { method: 'POST', json: { token, platform: Platform.OS === 'ios' ? 'ios' : 'android' } });
+    // With no signal the registration waits in the outbox and is sent once back online.
+    await sendOrQueue({ path: '/me/push-tokens', method: 'POST', json: { token, platform: Platform.OS === 'ios' ? 'ios' : 'android' }, label: 'Turn on notifications' });
     registeredToken = token;
   } catch (e) {
     // Push is optional: the in-app notification list still works.

@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { abhaApi, errorText, formatIsoDate, HI_TYPE_LABELS, useAbha } from '../../lib/abha';
+import { useRouter } from 'expo-router';
+import { formatIsoDate, HI_TYPE_LABELS, useAbha, useAbhaCached } from '../../lib/abha';
+import { SyncNote } from '../../components/offline';
 import { Banner, Body, Card, Loading, Screen, StatusPill, Subtitle, colors } from '../../components/ui';
 import { statusLabel, statusTone } from '../../components/abha';
 
@@ -12,19 +13,17 @@ interface Data { requests: { id: string; status: string; source: string; hipId: 
 export default function Records() {
   const router = useRouter();
   const { active } = useAbha();
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    setError(null);
-    abhaApi<Data>(`/records${active ? `?abhaAddress=${encodeURIComponent(active.abhaAddress)}` : ''}`)
-      .then(setData)
-      .catch((e) => setError(errorText(e)));
-  }, [active]);
-  useFocusEffect(load);
+  // Fetched records are kept on the phone, so they can be shown to a doctor with no signal.
+  const q = useAbhaCached<Data>(active ? `/records?abhaAddress=${encodeURIComponent(active.abhaAddress)}` : null);
+  const { error } = q;
+  // A record past its consent's end date is never shown, even from the saved copy.
+  const data = q.data && { ...q.data, records: q.data.records.filter((x) => !x.availableUntil || new Date(x.availableUntil).getTime() > Date.now()) };
+  const load = q.refresh;
 
   const waiting = data?.requests.filter((r) => ['SENDING', 'REQUESTED'].includes(r.status)) ?? [];
   return (
     <Screen refreshing={false} onRefresh={load}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       {error && <Banner>{error}</Banner>}
       {!data && !error && <Loading />}
       {waiting.length > 0 && (

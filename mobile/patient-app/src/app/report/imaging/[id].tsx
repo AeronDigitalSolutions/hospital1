@@ -1,24 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { useLocalSearchParams } from 'expo-router';
-import { api, ApiError } from '../../../lib/api';
+import { useCached } from '../../../lib/useCached';
+import { SyncNote } from '../../../components/offline';
 import type { ImagingReport } from '../../../lib/types';
 import { formatInstantDate } from '../../../lib/format';
 import { Banner, Body, Card, Loading, Row, Screen, Subtitle } from '../../../components/ui';
 
 export default function ImagingReportScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [report, setReport] = useState<ImagingReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<ImagingReport>(`/me/reports/imaging/${id}`)
-      .then(setReport)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load the report'));
-  }, [id]);
+  const q = useCached<ImagingReport>(id ? `/me/reports/imaging/${id}` : null);
+  const { data: report, error } = q;
 
   if (!report) return <Screen>{error ? <Banner>{error}</Banner> : <Loading />}</Screen>;
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={q.refresh}>
+      <SyncNote offline={q.offline} savedAt={q.savedAt} />
       <Card>
         <Row label="Study" value={report.procedureName} />
         <Row label="Order no." value={report.orderNumber} />

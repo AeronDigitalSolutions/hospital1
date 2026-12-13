@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { api, ApiError } from '../../lib/api';
+import { useRouter } from 'expo-router';
+import { useCached } from '../../lib/useCached';
+import { SyncNote } from '../../components/offline';
 import type { ImagingReport, LabReport, Prescription, Visit } from '../../lib/types';
 import { formatInstantDate, titleCase } from '../../lib/format';
 import { Banner, Body, Card, Chip, Loading, Screen, StatusPill, colors } from '../../components/ui';
@@ -9,30 +10,20 @@ import { Banner, Body, Card, Chip, Loading, Screen, StatusPill, colors } from '.
 export default function Records() {
   const router = useRouter();
   const [tab, setTab] = useState<'reports' | 'visits' | 'prescriptions'>('reports');
-  const [reports, setReports] = useState<{ lab: LabReport[]; imaging: ImagingReport[] } | null>(null);
-  const [visits, setVisits] = useState<Visit[] | null>(null);
-  const [rx, setRx] = useState<Prescription[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useFocusEffect(
-    useCallback(() => {
-      setError(null);
-      Promise.all([
-        api<Visit[]>('/me/visits'),
-        api<Prescription[]>('/me/prescriptions'),
-        api<{ lab: LabReport[]; imaging: ImagingReport[] }>('/me/reports'),
-      ])
-        .then(([v, p, r]) => {
-          setVisits(v);
-          setRx(p);
-          setReports(r);
-        })
-        .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load records'));
-    }, [])
-  );
+  // Each list is saved on the phone, so records open with no signal (e.g. at a pharmacy).
+  const v = useCached<Visit[]>('/me/visits');
+  const p = useCached<Prescription[]>('/me/prescriptions');
+  const r = useCached<{ lab: LabReport[]; imaging: ImagingReport[] }>('/me/reports');
+  const visits = v.data;
+  const rx = p.data;
+  const reports = r.data;
+  const error = v.error ?? p.error ?? r.error;
+  const offline = v.offline || p.offline || r.offline;
+  const savedAt = Math.min(...[v.savedAt, p.savedAt, r.savedAt].filter((x): x is number => x != null));
 
   return (
-    <Screen>
+    <Screen refreshing={false} onRefresh={async () => { await Promise.all([v.refresh(), p.refresh(), r.refresh()]); }}>
+      <SyncNote offline={offline} savedAt={Number.isFinite(savedAt) ? savedAt : null} />
       <View style={{ flexDirection: 'row', marginBottom: 8 }}>
         <Chip label="Reports" selected={tab === 'reports'} onPress={() => setTab('reports')} />
         <Chip label="Visits" selected={tab === 'visits'} onPress={() => setTab('visits')} />

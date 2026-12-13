@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { api, ApiError } from '../../lib/api';
+import { useRouter } from 'expo-router';
+import { useCached } from '../../lib/useCached';
+import { OutboxNote, SyncNote } from '../../components/offline';
 import { useAuth } from '../../lib/auth';
 import type { Appointment, AppNotification } from '../../lib/types';
 import { AppointmentCard } from '../../components/AppointmentCard';
@@ -10,27 +11,15 @@ import { Banner, Body, Button, Card, Loading, Screen, Subtitle, Title, colors } 
 export default function Home() {
   const router = useRouter();
   const { profile } = useAuth();
-  const [upcoming, setUpcoming] = useState<Appointment[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const appts = useCached<Appointment[]>('/me/appointments?scope=upcoming');
+  const notes = useCached<AppNotification[]>('/me/notifications');
+  const upcoming = appts.data;
+  const error = appts.error;
+  const unread = (notes.data ?? []).filter((x) => !x.read).length;
   const [refreshing, setRefreshing] = useState(false);
-  const [unread, setUnread] = useState(0);
-
-  const load = useCallback(async () => {
-    try {
-      setError(null);
-      setUpcoming(await api<Appointment[]>('/me/appointments?scope=upcoming'));
-      const n = await api<AppNotification[]>('/me/notifications');
-      setUnread(n.filter((x) => !x.read).length);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not load appointments');
-    }
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load])
-  );
+  const load = async () => {
+    await Promise.all([appts.refresh(), notes.refresh()]);
+  };
 
   return (
     <Screen
@@ -41,6 +30,8 @@ export default function Home() {
         setRefreshing(false);
       }}
     >
+      <SyncNote offline={appts.offline} savedAt={appts.savedAt} />
+      <OutboxNote />
       <Title>Namaste{profile ? `, ${profile.fullName.split(' ')[0]}` : ''}</Title>
       {profile && (
         <Card style={{ backgroundColor: colors.primary, borderColor: colors.primary }}>

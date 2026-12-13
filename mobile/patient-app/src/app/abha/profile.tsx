@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Image, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
-import { abhaApi, errorText, passwordChecks, type PhrProfile } from '../../lib/abha';
+import { abhaApi, errorText, passwordChecks, useAbhaCached, type PhrProfile } from '../../lib/abha';
+import { SyncNote } from '../../components/offline';
 import { Banner, Body, Button, Card, Chip, Field, Loading, Row, Screen, StatusPill, Subtitle, colors } from '../../components/ui';
 import { DateField, InfoNote, isDate, OtpBox } from '../../components/abha';
 
@@ -12,9 +12,13 @@ const GENDER_LABEL: Record<string, string> = { M: 'Male', F: 'Female', O: 'Other
 
 /** P2 profile: view, ABHA card and QR, edit, change mobile/email, link ABHA number, password. */
 export default function AbhaProfile() {
-  const [p, setP] = useState<PhrProfile | null>(null);
-  const [card, setCard] = useState<Img | null>(null);
-  const [qr, setQr] = useState<Img | null>(null);
+  const pq = useAbhaCached<PhrProfile>('/profile');
+  // The card and QR images are the biggest downloads here (tens of KB each): fetched once,
+  // then re-checked with their ETag, which costs almost nothing when they have not changed.
+  const card = useAbhaCached<Img>('/profile/card').data;
+  const qr = useAbhaCached<Img>('/profile/qr').data;
+  const [edited, setP] = useState<PhrProfile | null>(null);
+  const p = edited ?? pq.data;
   const [panel, setPanel] = useState<Panel>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -30,13 +34,11 @@ export default function AbhaProfile() {
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
 
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     setError(null);
-    abhaApi<PhrProfile>('/profile').then(setP).catch((e) => setError(errorText(e)));
-    abhaApi<Img>('/profile/card').then(setCard).catch(() => setCard(null));
-    abhaApi<Img>('/profile/qr').then(setQr).catch(() => setQr(null));
-  }, []);
-  useFocusEffect(load);
+    setP(null);
+    await pq.refresh();
+  }, [pq]);
 
   const open = (x: Panel) => {
     setPanel(x);
@@ -116,11 +118,12 @@ export default function AbhaProfile() {
       setNotice(r.message);
     });
 
-  if (!p) return <Screen>{error ? <Banner>{error}</Banner> : <Loading />}</Screen>;
+  if (!p) return <Screen>{error ?? pq.error ? <Banner>{error ?? pq.error}</Banner> : <Loading />}</Screen>;
   const checks = passwordChecks(pw);
 
   return (
     <Screen refreshing={false} onRefresh={load}>
+      <SyncNote offline={pq.offline} savedAt={pq.savedAt} />
       {notice && <Banner kind="success">{notice}</Banner>}
       {error && <Banner>{error}</Banner>}
       <Card>
