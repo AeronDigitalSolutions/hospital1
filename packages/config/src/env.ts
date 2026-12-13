@@ -160,6 +160,16 @@ const envSchema = z
     /** This hospital's facility (HIP) id from the Health Facility Registry. */
     ABDM_HIP_ID: z.string().optional(),
     ABDM_HIP_NAME: z.string().optional(),
+    /** Id used when this hospital requests records as a Health Information User (HIU). Defaults to ABDM_HIP_ID. */
+    ABDM_HIU_ID: z.string().optional(),
+    /**
+     * Set to true only on a separate, internet-facing test server used for ABDM sandbox
+     * certification (no real patients). Lets ABDM_MODE=sandbox run with NODE_ENV=production.
+     */
+    ABDM_SANDBOX_TEST_SERVER: z
+      .string()
+      .transform((v) => v === 'true')
+      .default('false'),
     /** Consent manager id: 'sbx' in the sandbox, 'abdm' in production. */
     ABDM_CM_ID: z.string().default('sbx'),
     /** PACS image archive. 'dicomweb' looks studies up by accession number (QIDO-RS). */
@@ -207,8 +217,11 @@ const envSchema = z
       if (cfg.PAYMENT_PROVIDER === 'razorpay' && (!cfg.RAZORPAY_KEY_ID || !cfg.RAZORPAY_KEY_SECRET || !cfg.RAZORPAY_WEBHOOK_SECRET || !cfg.PUBLIC_BASE_URL)) {
         ctx.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID'], message: 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET and PUBLIC_BASE_URL are required for PAYMENT_PROVIDER=razorpay' });
       }
-      if (cfg.ABDM_MODE === 'sandbox') {
+      if (cfg.ABDM_MODE === 'sandbox' && !cfg.ABDM_SANDBOX_TEST_SERVER) {
         ctx.addIssue({ code: 'custom', path: ['ABDM_MODE'], message: "the ABDM sandbox must not be used with real patients; set ABDM_MODE=production (after ABDM certification) or off" });
+      }
+      if (cfg.ABDM_MODE !== 'off' && !cfg.PUBLIC_BASE_URL) {
+        ctx.addIssue({ code: 'custom', path: ['PUBLIC_BASE_URL'], message: 'PUBLIC_BASE_URL is required with ABDM on (health records are pushed to it)' });
       }
       if (cfg.ABDM_MODE === 'production' && /dev\.abdm|abhasbx|sbx/.test(cfg.ABDM_GATEWAY_URL + cfg.ABDM_ABHA_URL)) {
         ctx.addIssue({ code: 'custom', path: ['ABDM_GATEWAY_URL'], message: 'ABDM_MODE=production needs the production gateway and ABHA URLs' });

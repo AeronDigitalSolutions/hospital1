@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { AbhaPanel } from '../../../lib/abdm';
+import { ExternalRecordsPanel } from '../../../lib/abdm-hiu';
 
 export default function Patient360Page() {
   const params = useParams();
@@ -651,6 +652,7 @@ export default function Patient360Page() {
         {/* Tab 3: Encounters */}
         {activeTab === 'history' && (
           <div className="space-y-4">
+            {hasPermission('ENCOUNTER.UPDATE') && <ExternalRecordsPanel apiFetch={apiFetch} patientId={patient.id} />}
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Hospital Visits & Encounters</h3>

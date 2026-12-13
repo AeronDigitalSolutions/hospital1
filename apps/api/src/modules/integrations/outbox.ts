@@ -157,9 +157,27 @@ export async function setCorrelation(id: string, correlationId: string) {
   await prisma.integrationMessage.update({ where: { id }, data: { correlationId } });
 }
 
+const maintenance: { name: string; everyMs: number; last: number; fn: () => Promise<unknown> }[] = [];
+/** Periodic housekeeping run by the worker (e.g. erasing health data whose consent has lapsed). */
+export function registerMaintenance(name: string, everyMs: number, fn: () => Promise<unknown>) {
+  if (!maintenance.some((m) => m.name === name)) maintenance.push({ name, everyMs, last: 0, fn });
+}
+export async function runMaintenance(force = false) {
+  for (const m of maintenance) {
+    if (!force && Date.now() - m.last < m.everyMs) continue;
+    m.last = Date.now();
+    try {
+      await m.fn();
+    } catch (e) {
+      console.error(`[Integrations] maintenance ${m.name} failed:`, (e as Error).message);
+    }
+  }
+}
+
 /** One pass of the worker. Returns how many messages it handled. */
 export async function runOnce(limit = 20) {
   await expireCallbacks();
+  await runMaintenance();
   const ids = await claim(limit);
   for (const { id } of ids) await processMessage(id);
   return ids.length;

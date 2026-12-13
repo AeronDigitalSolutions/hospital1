@@ -7,6 +7,7 @@ import { auditLoggerMiddleware } from './middleware/audit-logger.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { NotFoundError, ForbiddenError } from './middleware/errors.js';
 import { v1Router } from './routes/v1.js';
+import { abdmDataPushRouter } from './modules/integrations/index.js';
 import { paymentsGatewayRouter } from './modules/payments/payments.routes.js';
 
 export function createApp(): Express {
@@ -46,6 +47,8 @@ export function createApp(): Express {
   // mounted before the JSON parser. They authenticate by signature, not by user login.
   app.use(requestIdMiddleware);
   app.use(`${API_VERSION_PREFIX}/payments`, paymentsGatewayRouter);
+  // ABDM health-record pushes can exceed the general 1 MB body limit.
+  app.use(`${API_VERSION_PREFIX}/abdm/hiu/data-push`, abdmDataPushRouter);
 
   // Parsing Middleware (clinical JSON payloads are small; uploads will use a dedicated endpoint)
   app.use(express.json({ limit: '1mb' }));

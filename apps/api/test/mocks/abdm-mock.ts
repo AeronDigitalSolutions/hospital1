@@ -35,7 +35,18 @@ interface Received {
 export interface AbdmMock {
   url: string;
   received: Received[];
-  linkedCareContexts: { abhaAddress: string; referenceNumber: string; display: string; hiType: string }[];
+  linkedCareContexts: { abhaAddress: string; patientReference: string; referenceNumber: string; display: string; hiType: string }[];
+  /** Consent manager state (HIU flows). */
+  consentRequests: Map<string, { id: string; body: any; status: string; artefacts: string[] }>;
+  artefacts: Map<string, { id: string; consentRequestId: string; detail: any; status: string }>;
+  /** Transactions the gateway relayed from HIU to HIP. */
+  transfers: { transactionId: string; consentId: string }[];
+  /** Calls the bridge as the gateway would (signed). Returns the HTTP status. */
+  gatewayCall(path: string, body: unknown, opts?: { requestId?: string; hipId?: string }): Promise<number>;
+  /** The patient approves a consent request in their PHR app. */
+  grant(consentRequestId: string, careContexts?: { patientReference: string; careContextReference: string }[]): Promise<string>;
+  deny(consentRequestId: string): Promise<void>;
+  revoke(artefactId: string): Promise<void>;
   shareAcks: any[];
   /** Fail the next `count` requests whose path ends with `suffix`. */
   failNext(suffix: string, status: number, count?: number, body?: unknown): void;
@@ -73,6 +84,9 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
     url: '',
     received: [],
     linkedCareContexts: [],
+    consentRequests: new Map(),
+    artefacts: new Map(),
+    transfers: [],
     shareAcks: [],
     holdCallbacks: false,
     callbackFirst: false,
@@ -114,6 +128,64 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
         }),
       });
       return res.status;
+    },
+    async gatewayCall(path, body, o = {}) {
+      const res = await fetch(`${bridge}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mock.signJwt()}`,
+          'REQUEST-ID': o.requestId ?? randomUUID(),
+          TIMESTAMP: new Date().toISOString(),
+          'X-HIP-ID': o.hipId ?? opts.hipId ?? 'UPUMS-TEST-HIP',
+        },
+        body: JSON.stringify(body),
+      });
+      return res.status;
+    },
+    async grant(consentRequestId, careContexts) {
+      const cr = mock.consentRequests.get(consentRequestId);
+      if (!cr) throw new Error('unknown consent request');
+      const c = cr.body.consent;
+      const abha = c.patient.id;
+      const ccs =
+        careContexts ??
+        mock.linkedCareContexts.filter((x) => x.abhaAddress === abha && (!c.hiTypes || c.hiTypes.includes(x.hiType))).map((x) => ({ patientReference: x.patientReference, careContextReference: x.referenceNumber }));
+      const id = randomUUID();
+      const hip = opts.hipId ?? 'UPUMS-TEST-HIP';
+      const detail = {
+        schemaVersion: 'v3',
+        consentId: id,
+        createdAt: new Date().toISOString(),
+        patient: { id: abha },
+        careContexts: ccs,
+        purpose: c.purpose,
+        hip: { id: hip, name: 'Test HIP' },
+        hiu: c.hiu,
+        consentManager: { id: 'sbx' },
+        requester: c.requester,
+        hiTypes: c.hiTypes,
+        permission: c.permission,
+      };
+      mock.artefacts.set(id, { id, consentRequestId, detail, status: 'GRANTED' });
+      cr.status = 'GRANTED';
+      cr.artefacts.push(id);
+      // The HIP is told what it may share; the HIU is told consent was granted.
+      await mock.gatewayCall('/api/v3/consent/request/hip/notify', { notification: { status: 'GRANTED', consentId: id, consentDetail: detail, signature: 'mock-signature' } });
+      await mock.gatewayCall('/api/v3/hiu/consent/request/notify', { notification: { consentRequestId, status: 'GRANTED', consentArtefacts: [{ id }] } });
+      return id;
+    },
+    async deny(consentRequestId) {
+      const cr = mock.consentRequests.get(consentRequestId);
+      if (cr) cr.status = 'DENIED';
+      await mock.gatewayCall('/api/v3/hiu/consent/request/notify', { notification: { consentRequestId, status: 'DENIED', consentArtefacts: [] } });
+    },
+    async revoke(artefactId) {
+      const a = mock.artefacts.get(artefactId);
+      if (!a) throw new Error('unknown artefact');
+      a.status = 'REVOKED';
+      await mock.gatewayCall('/api/v3/consent/request/hip/notify', { notification: { status: 'REVOKED', consentId: artefactId } });
+      await mock.gatewayCall('/api/v3/hiu/consent/request/notify', { notification: { consentRequestId: a.consentRequestId, status: 'REVOKED', consentArtefacts: [{ id: artefactId }] } });
     },
     async waitFor(pred, ms = 5000) {
       const end = Date.now() + ms;
@@ -240,13 +312,61 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
           return acceptThen(send, '/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, error: e, response: { requestId } });
         }
         for (const p of body.patient ?? []) {
-          for (const cc of p.careContexts ?? []) mock.linkedCareContexts.push({ abhaAddress: body.abhaAddress, referenceNumber: cc.referenceNumber, display: cc.display, hiType: p.hiType });
+          for (const cc of p.careContexts ?? [])
+            mock.linkedCareContexts.push({ abhaAddress: body.abhaAddress, patientReference: p.referenceNumber, referenceNumber: cc.referenceNumber, display: cc.display, hiType: p.hiType });
         }
         return acceptThen(send, '/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, status: 'Successfully Linked care context', response: { requestId } });
       }
       if (path === '/gateway/patient-share/v3/on-share' && req.method === 'POST') {
         if (!authed()) return;
         mock.shareAcks.push(body);
+        return send(202);
+      }
+
+      // --- Consent manager (HIU side) ---
+      const rid = () => String(req.headers['request-id'] ?? '');
+      if (path === '/gateway/consent/v3/request/init' && req.method === 'POST') {
+        if (!authed()) return;
+        if (!req.headers['x-hiu-id']) return send(400, { code: 'ABDM-1030', message: 'X-HIU-ID header is required' });
+        const id = randomUUID();
+        mock.consentRequests.set(id, { id, body, status: 'REQUESTED', artefacts: [] });
+        return acceptThen(send, '/api/v3/hiu/consent/request/on-init', { consentRequest: { id }, response: { requestId: rid() } });
+      }
+      if (path === '/gateway/consent/v3/request/status' && req.method === 'POST') {
+        if (!authed()) return;
+        const cr = mock.consentRequests.get(body?.consentRequestId);
+        if (!cr) return acceptThen(send, '/api/v3/hiu/consent/request/on-status', { error: { code: 'ABDM-1031', message: 'Unknown consent request' }, response: { requestId: rid() } });
+        return acceptThen(send, '/api/v3/hiu/consent/request/on-status', { consentRequest: { id: cr.id, status: cr.status, consentArtefacts: cr.artefacts.map((id) => ({ id })) }, response: { requestId: rid() } });
+      }
+      if (path === '/gateway/consent/v3/fetch' && req.method === 'POST') {
+        if (!authed()) return;
+        const a = mock.artefacts.get(body?.consentId);
+        if (!a) return acceptThen(send, '/api/v3/hiu/consent/on-fetch', { error: { code: 'ABDM-1032', message: 'Unknown consent' }, response: { requestId: rid() } });
+        return acceptThen(send, '/api/v3/hiu/consent/on-fetch', { consent: { status: a.status, consentDetail: a.detail, signature: 'mock-signature' }, response: { requestId: rid() } });
+      }
+      if (path === '/gateway/data-flow/v3/health-information/request' && req.method === 'POST') {
+        if (!authed()) return;
+        const a = mock.artefacts.get(body?.hiRequest?.consent?.id);
+        if (!a || a.status !== 'GRANTED') return acceptThen(send, '/api/v3/hiu/health-information/on-request', { error: { code: 'ABDM-1033', message: 'Consent not granted' }, response: { requestId: rid() } });
+        const transactionId = randomUUID();
+        mock.transfers.push({ transactionId, consentId: a.id });
+        send(202);
+        // Ack to the HIU, then relay the request to the HIP (here: the same bridge).
+        void callback('/api/v3/hiu/health-information/on-request', { hiRequest: { transactionId, sessionStatus: 'REQUESTED' }, response: { requestId: rid() } });
+        void callback('/api/v3/hip/health-information/request', { transactionId, hiRequest: body.hiRequest });
+        return;
+      }
+      if (path === '/gateway/hip/v3/link/context/notify' && req.method === 'POST') {
+        if (!authed()) return;
+        return acceptThen(send, '/api/v3/links/context/on-notify', { acknowledgement: { status: 'SUCCESS' }, response: { requestId: rid() } });
+      }
+      if (path === '/gateway/hip/v3/link/patient/links/sms/notify2' && req.method === 'POST') {
+        if (!authed()) return;
+        return acceptThen(send, '/api/v3/patients/sms/on-notify', { acknowledgement: { status: 'SUCCESS' }, response: { requestId: rid() } });
+      }
+      // Replies the gateway just accepts (on-discover, on-init, on-confirm, on-notify, notify ...).
+      if (path.startsWith('/gateway/') && req.method === 'POST' && /\/on-|\/notify$/.test(path)) {
+        if (!authed()) return;
         return send(202);
       }
 

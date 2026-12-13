@@ -2197,3 +2197,111 @@ model AbdmShareRequest {
   @@index([status, createdAt])
   @@map("abdm_share_requests")
 }
+
+/// ABDM user-initiated linking (M2): a patient's PHR app discovered records here and asked to link them.
+model AbdmLinkRequest {
+  id            String    @id @default(uuid())
+  /// Gateway transaction id (discover -> init -> confirm)
+  transactionId String    @unique
+  abhaAddress   String
+  patientId     String?
+  /// Care-context references offered in on-discover
+  offered       String[]  @default([])
+  /// References the patient chose to link (init)
+  requested     String[]  @default([])
+  linkRefNumber String?   @unique
+  otpHash       String?
+  otpExpiresAt  DateTime?
+  attempts      Int       @default(0)
+  /// DISCOVERED, NOT_FOUND, OTP_SENT, LINKED, FAILED
+  status        String    @default("DISCOVERED")
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([abhaAddress])
+  @@map("abdm_link_requests")
+}
+
+/// A consent artefact. role HIP: a patient let someone read our records. role HIU: we may read another facility's.
+model AbdmConsent {
+  id               String    @id @default(uuid())
+  role             String
+  consentId        String
+  /// HIU only: the consent request it answers
+  consentRequestId String?
+  patientId        String?
+  abhaAddress      String
+  /// GRANTED, REVOKED, EXPIRED, DENIED
+  status           String
+  hipId            String?
+  hiuId            String?
+  hiTypes          String[]  @default([])
+  /// [{ patientReference, careContextReference }]
+  careContexts     Json      @default("[]")
+  dateFrom         DateTime?
+  dateTo           DateTime?
+  dataEraseAt      DateTime?
+  purposeCode      String?
+  detail           Json?
+  signature        String?
+  /// HIU: ephemeral Fidelius key for the current transfer (wiped when it completes)
+  keyPrivate       String?
+  keyNonce         String?
+  transactionId    String?   @unique
+  /// HIU: REQUESTED, ACKNOWLEDGED, TRANSFERRED, FAILED
+  transferStatus   String?
+  transferError    String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  records AbdmHealthRecord[]
+
+  @@unique([role, consentId])
+  @@index([patientId])
+  @@map("abdm_consents")
+}
+
+/// HIU (M3): a doctor's request to read a patient's records held elsewhere.
+model AbdmConsentRequest {
+  id               String   @id @default(uuid())
+  /// REQUEST-ID we sent; on-init quotes it back
+  requestId        String   @unique
+  consentRequestId String?  @unique
+  patientId        String
+  abhaAddress      String
+  purposeCode      String
+  hiTypes          String[]
+  dateFrom         DateTime
+  dateTo           DateTime
+  dataEraseAt      DateTime
+  requesterName    String
+  requestedById    String
+  /// SENDING, REQUESTED, GRANTED, DENIED, EXPIRED, REVOKED, ERROR
+  status           String   @default("SENDING")
+  lastError        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([patientId, createdAt])
+  @@map("abdm_consent_requests")
+}
+
+/// HIU (M3): one decrypted FHIR document received from another facility.
+model AbdmHealthRecord {
+  id                   String   @id @default(uuid())
+  consentRowId         String
+  transactionId        String
+  careContextReference String
+  hipId                String?
+  media                String
+  content              Json
+  checksumOk           Boolean
+  receivedAt           DateTime @default(now())
+
+  consent AbdmConsent @relation(fields: [consentRowId], references: [id], onDelete: Cascade)
+
+  @@unique([transactionId, careContextReference])
+  @@index([consentRowId])
+  @@map("abdm_health_records")
+}

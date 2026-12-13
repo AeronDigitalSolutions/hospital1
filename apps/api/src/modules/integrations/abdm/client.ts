@@ -36,18 +36,20 @@ export async function gatewayToken(): Promise<string> {
 
 /** Headers every gateway/ABHA call carries. The REQUEST-ID is what the async callback quotes back. */
 export async function gatewayHeaders(extra: Record<string, string> = {}, requestId: string = randomUUID()) {
-  return {
-    requestId,
-    headers: {
-      Authorization: `Bearer ${await gatewayToken()}`,
-      'REQUEST-ID': requestId,
-      TIMESTAMP: new Date().toISOString(),
-      'X-CM-ID': env.ABDM_CM_ID,
-      'X-HIP-ID': env.ABDM_HIP_ID ?? '',
-      ...extra,
-    },
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${await gatewayToken()}`,
+    'REQUEST-ID': requestId,
+    TIMESTAMP: new Date().toISOString(),
+    'X-CM-ID': env.ABDM_CM_ID,
+    // Calls made as a Health Information User carry X-HIU-ID instead.
+    ...('X-HIU-ID' in extra ? {} : { 'X-HIP-ID': env.ABDM_HIP_ID ?? '' }),
+    ...extra,
   };
+  return { requestId, headers };
 }
+
+export const hiuId = () => env.ABDM_HIU_ID || env.ABDM_HIP_ID || '';
+export const hipId = () => env.ABDM_HIP_ID || '';
 
 export async function gatewayPost(path: string, body: unknown, extra: Record<string, string> = {}, presetRequestId?: string) {
   const { requestId, headers } = await gatewayHeaders(extra, presetRequestId);

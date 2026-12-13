@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Link2, Loader2, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Link2, Loader2, MessageSquare, ShieldCheck, XCircle } from 'lucide-react';
 import { apiJson, type ApiFetch } from './api';
 
 export interface AbdmPatientStatus {
@@ -158,9 +158,29 @@ export function AbhaPanel({ apiFetch, patientId, canEdit, patientName, onLinked 
         <div className="space-y-2">
           <p className="text-xs text-slate-600">No ABHA linked. Linking lets the patient see this hospital's records in their ABHA app.</p>
           {canEdit && (
-            <button type="button" onClick={() => setStep('number')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline">
-              <Link2 className="w-4 h-4" aria-hidden /> Verify and link ABHA
-            </button>
+            <div className="flex flex-col items-start gap-1.5">
+              <button type="button" onClick={() => setStep('number')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline">
+                <Link2 className="w-4 h-4" aria-hidden /> Verify and link ABHA
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await apiJson(apiFetch, `/abdm/patients/${patientId}/deep-link`, { method: 'POST' });
+                    setNotice('SMS sent. The patient can open it to add this hospital’s records to their ABHA app.');
+                  })
+                }
+                className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:underline disabled:opacity-50"
+              >
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden /> No ABHA number to hand? SMS the patient a link instead
+              </button>
+              {error && step === 'idle' && (
+                <p role="alert" className="text-xs text-rose-700">
+                  {error}
+                </p>
+              )}
+            </div>
           )}
         </div>
       ) : null}
