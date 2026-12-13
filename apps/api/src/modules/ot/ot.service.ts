@@ -176,6 +176,15 @@ export class OtService {
     };
   }
 
+  /** Bookable procedures, with the typical duration to prefill the slot. */
+  async procedures() {
+    return prisma.procedureMaster.findMany({
+      where: { isActive: true },
+      select: { id: true, code: true, name: true, category: true, typicalDurationMinutes: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
   async theatres() {
     return prisma.operationTheatre.findMany({ where: { isActive: true }, orderBy: { code: 'asc' } });
   }

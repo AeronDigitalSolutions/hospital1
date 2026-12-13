@@ -34,6 +34,7 @@ export const otRouter = Router();
 otRouter.use(authenticate(), requirePermission('OT.ACCESS'));
 
 otRouter.get('/theatres', wrap(async (req, res) => sendSuccess(req, res, await otService.theatres())));
+otRouter.get('/procedures', wrap(async (req, res) => sendSuccess(req, res, await otService.procedures())));
 otRouter.get('/doctors', wrap(async (req, res) => sendSuccess(req, res, await ipdService.doctors())));
 otRouter.get('/schedule', wrap(async (req, res) => sendSuccess(req, res, await otService.schedule(date(req.query.date)))));
 otRouter.get('/surgeries', wrap(async (req, res) =>

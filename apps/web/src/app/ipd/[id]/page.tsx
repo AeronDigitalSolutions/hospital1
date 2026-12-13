@@ -7,7 +7,8 @@ import { useAuth } from '../../../context/AuthContext';
 import { PageContainer, Button } from '@chikitsaalye/ui';
 import { apiJson, inr, todayLocal, ADMISSION_STATUS_LABEL, type AdmissionView, type InvoiceView, type WardBoard } from '../../../lib/api';
 import { CollectPayment } from '../../../components/CollectPayment';
-import { AlertCircle, ArrowRightLeft, ClipboardList, FileText, Printer, RefreshCw, Stethoscope, Wallet } from 'lucide-react';
+import { SURGERY_STATUS, dayTime, type Surgery } from '../../../lib/ot-icu';
+import { Activity, Scissors, AlertCircle, ArrowRightLeft, ClipboardList, FileText, Printer, RefreshCw, Stethoscope, Wallet } from 'lucide-react';
 
 type Tab = 'overview' | 'notes' | 'vitals' | 'mar' | 'bill' | 'discharge';
 
@@ -125,6 +126,16 @@ export default function AdmissionChartPage() {
                 <Stethoscope className="w-3.5 h-3.5 mr-1.5" /> Orders & investigations
               </Button>
             )}
+            {a && hasPermission('ICU.ACCESS') && (
+              <Button variant="outline" size="sm" onClick={() => router.push(`/icu/${a.id}`)}>
+                <Activity className="w-3.5 h-3.5 mr-1.5" /> {a.ward.type === 'ICU' ? 'ICU chart' : 'Obs & fluid chart'}
+              </Button>
+            )}
+            {a && a.status === 'ADMITTED' && hasPermission('OT.ACCESS') && (
+              <Button variant="outline" size="sm" onClick={() => router.push(`/ot?admission=${a.id}`)}>
+                <Scissors className="w-3.5 h-3.5 mr-1.5" /> Book operation
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={load}><RefreshCw className="w-3.5 h-3.5" /></Button>
           </div>
         }
@@ -176,6 +187,30 @@ function Card({ title, children, icon }: { title: string; children: React.ReactN
 }
 
 // ------------------------------------------------------------------ Overview
+function Operations({ admissionId }: { admissionId: string }) {
+  const { apiFetch } = useAuth();
+  const router = useRouter();
+  const [list, setList] = useState<Surgery[] | null>(null);
+  useEffect(() => {
+    apiJson<Surgery[]>(apiFetch, `/ot/surgeries?admissionId=${admissionId}`).then(setList).catch(() => setList([]));
+  }, [apiFetch, admissionId]);
+  if (!list || list.length === 0) return null;
+  return (
+    <Card title="Operations">
+      <ul className="text-sm divide-y divide-slate-100">
+        {list.map((s) => (
+          <li key={s.id}>
+            <button type="button" className="w-full text-left py-1.5 flex justify-between gap-2 hover:bg-slate-50" onClick={() => router.push(`/ot/${s.id}`)}>
+              <span>{s.procedure.name} <span className="text-xs text-slate-500">{s.surgeryNumber} · {dayTime(s.scheduledStart)}</span></span>
+              <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded h-fit ${SURGERY_STATUS[s.status].chip}`}>{SURGERY_STATUS[s.status].label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function Overview({ a, open, act, onCancelled }: { a: AdmissionView; open: boolean; act: Act; onCancelled: () => void }) {
   const { apiFetch, hasPermission } = useAuth();
   const [beds, setBeds] = useState<Array<{ id: string; label: string }>>([]);
@@ -202,6 +237,7 @@ function Overview({ a, open, act, onCancelled }: { a: AdmissionView; open: boole
           {a.dischargeDate && (<><dt className="text-slate-500">Discharged</dt><dd>{when(a.dischargeDate)} ({a.dischargeType})</dd></>)}
         </dl>
       </Card>
+      {hasPermission('OT.ACCESS') && <Operations admissionId={a.id} />}
       <Card title="Bed history">
         <ul className="text-sm divide-y divide-slate-100">
           {a.stays.map((s, i) => (
