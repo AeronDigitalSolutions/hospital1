@@ -276,8 +276,8 @@ describe('CODEx-004: Master Data Management Test Matrix', () => {
       expect(res.body.data.dailyRate).toBe(3500);
     });
 
-    it('PATCH /api/v1/master-data/beds/:id/status updates bed lifecycle: AVAILABLE -> OCCUPIED -> CLEANING -> AVAILABLE', async () => {
-      // 1. Admit patient -> OCCUPIED
+    it('PATCH /api/v1/master-data/beds/:id/status: occupancy only via admission; housekeeping CLEANING -> AVAILABLE', async () => {
+      // Beds become occupied only by admitting a patient (IPD), not by editing master data.
       const res1 = await request(app)
         .patch('/api/v1/master-data/beds/BED_TICU_ISO_01/status')
         .set('Authorization', `Bearer ${nurseToken}`)
@@ -286,10 +286,9 @@ describe('CODEx-004: Master Data Management Test Matrix', () => {
           reason: 'Patient admission from Trauma Emergency',
         });
 
-      expect(res1.status).toBe(200);
-      expect(res1.body.data.status).toBe('OCCUPIED');
+      expect(res1.status).toBe(409);
 
-      // 2. Discharge patient -> CLEANING
+      // 2. Housekeeping -> CLEANING
       const res2 = await request(app)
         .patch('/api/v1/master-data/beds/BED_TICU_ISO_01/status')
         .set('Authorization', `Bearer ${nurseToken}`)

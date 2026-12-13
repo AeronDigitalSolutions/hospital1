@@ -376,6 +376,7 @@ export class OpdService {
 
   async complete(encounterId: string, input: { advice?: string | null; followUpDate?: string | null }, auth?: AuthContext) {
     const encounter = await this.openEncounter(encounterId);
+    if (encounter.type === 'IPD') throw new ConflictError('Inpatient stays are closed through discharge');
     if (input.followUpDate && input.followUpDate <= localDate()) {
       throw new ValidationError('Follow-up date must be in the future');
     }

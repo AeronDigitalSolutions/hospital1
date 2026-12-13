@@ -61,11 +61,11 @@ describe('Security & persistence hardening', () => {
     });
 
     it('unbuilt modules require authentication and never fake success', async () => {
-      const anon = await request(app).post('/api/v1/ipd').send({ amount: 100 });
+      const anon = await request(app).post('/api/v1/icu').send({ amount: 100 });
       expect(anon.status).toBe(401);
 
       const authed = await request(app)
-        .post('/api/v1/ipd')
+        .post('/api/v1/icu')
         .set('Authorization', `Bearer ${superAdminToken}`)
         .send({ amount: 100 });
       expect(authed.status).toBe(501);

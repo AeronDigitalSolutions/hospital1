@@ -17,6 +17,7 @@ import { listNotifications, markRead, registerPushToken, unregisterPushToken } f
 import { ValidationError } from '../../middleware/errors.js';
 import { paymentsService } from '../payments/payments.service.js';
 import { billingService, toInvoiceDto } from '../billing/billing.service.js';
+import { ipdService } from '../ipd/ipd.service.js';
 import { prisma } from '@chikitsaalye/database';
 import { authenticate } from '../../middleware/auth.js';
 import { validateBody, validateQuery } from '../../middleware/validate.js';
@@ -157,6 +158,26 @@ meRouter.get('/bills/:id', wrap(async (req, res) => {
 }));
 meRouter.post('/bills/:id/payment', wrap(async (req, res) => {
   sendSuccess(req, res, await paymentsService.startInvoicePayment(req.params.id, pid(req), req.auth), 201);
+}));
+
+// Hospital stays
+meRouter.get('/admissions', wrap(async (req, res) => {
+  const rows = await ipdService.list({ patientId: pid(req), status: undefined });
+  const past = await ipdService.list({ patientId: pid(req), status: 'DISCHARGED' });
+  sendSuccess(req, res, [...rows, ...past].map((a) => ({ ...a, attendant: undefined, isMlc: undefined })));
+}));
+meRouter.get('/admissions/:id', wrap(async (req, res) => {
+  const a = await ipdService.get(req.params.id, { patientId: pid(req) });
+  const bill = await ipdService.runningBill(a.id);
+  sendSuccess(req, res, {
+    ...a,
+    attendant: undefined,
+    isMlc: undefined,
+    estimate: { final: bill.final, total: bill.total, deposits: bill.deposits, invoiceId: bill.invoice?.id ?? null },
+  });
+}));
+meRouter.get('/admissions/:id/discharge-summary', wrap(async (req, res) => {
+  sendSuccess(req, res, await ipdService.getSummary(req.params.id, { patientId: pid(req), finalOnly: true }));
 }));
 
 // Visits & prescriptions (read-only)

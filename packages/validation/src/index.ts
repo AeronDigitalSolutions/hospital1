@@ -7,3 +7,4 @@ export * from './master-data.js';
 export * from './clinical.js';
 export * from './operations.js';
 export * from './opd.js';
+export * from './ipd.js';

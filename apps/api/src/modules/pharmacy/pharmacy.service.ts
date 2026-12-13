@@ -169,11 +169,17 @@ export class PharmacyService {
   /** Prescriptions with medicines still to be dispensed, with stock and a suggested quantity. */
   async queue(filter: { search?: string; days?: number } = {}) {
     const since = new Date(Date.now() - (filter.days ?? 7) * 24 * 3600 * 1000);
+    // Inpatient orders stay in the queue for the whole stay (issued a day's supply at a time).
+    const inpatients = await prisma.admission.findMany({
+      where: { status: { in: ['ADMITTED', 'DISCHARGE_INITIATED'] } },
+      select: { encounterId: true, admissionNumber: true, bed: { select: { name: true } }, ward: { select: { name: true } } },
+    });
+    const ipd = new Map(inpatients.map((a) => [a.encounterId, a]));
     const rxs = await prisma.clinicalPrescription.findMany({
       where: {
         status: 'ACTIVE',
-        createdAt: { gte: since },
-        items: { some: { dispenseStatus: { not: 'DISPENSED' } } },
+        OR: [{ createdAt: { gte: since } }, { encounterId: { in: Array.from(ipd.keys()) } }],
+        items: { some: { dispenseStatus: { not: 'DISPENSED' }, stoppedAt: null } },
         patient: filter.search
           ? {
               OR: [
@@ -193,8 +199,11 @@ export class PharmacyService {
       prescriptionId: rx.id,
       prescriptionNumber: rx.prescriptionNumber,
       createdAt: rx.createdAt.toISOString(),
+      inpatient: ipd.has(rx.encounterId)
+        ? { admissionNumber: ipd.get(rx.encounterId)!.admissionNumber, ward: ipd.get(rx.encounterId)!.ward.name, bed: ipd.get(rx.encounterId)!.bed.name }
+        : null,
       patient: { id: rx.patient.id, uhid: rx.patient.uhid, name: `${rx.patient.firstName} ${rx.patient.lastName}`, allergies: rx.patient.allergies.map((a) => a.allergen) },
-      items: rx.items.map((i) => {
+      items: rx.items.filter((i) => !i.stoppedAt).map((i) => {
         const match =
           stock.find((s) => s.medicineId === i.medicineId) ||
           stock.find((s) => s.name.toLowerCase().startsWith(i.medicineName.toLowerCase().split(' ')[0]));
@@ -211,7 +220,8 @@ export class PharmacyService {
           matchedMedicineId: match?.medicineId ?? null,
           matchedName: match?.name ?? null,
           available: match?.quantityAvailable ?? 0,
-          suggestedQuantity: countable && perDay ? Math.ceil(perDay * i.durationDays) : null,
+          // Inpatients: one day's supply; outpatients: the whole course.
+          suggestedQuantity: countable && perDay ? Math.ceil(ipd.has(rx.encounterId) ? perDay : perDay * i.durationDays) : null,
         };
       }),
     }));
@@ -236,7 +246,11 @@ export class PharmacyService {
       const item = rx.items.find((i) => i.id === l.prescriptionItemId);
       if (!item) throw new ValidationError('Medicine is not on this prescription');
       if (item.dispenseStatus === 'DISPENSED') throw new ConflictError(`${item.medicineName} has already been dispensed`);
+      if (item.stoppedAt) throw new ConflictError(`${item.medicineName} was stopped by the doctor`);
     }
+    // Inpatient issues are charged to the stay and settled on the final bill.
+    const admission = await prisma.admission.findFirst({ where: { encounterId: rx.encounterId, status: { in: ['ADMITTED', 'DISCHARGE_INITIATED'] } } });
+    const inpatient = Boolean(admission);
     const meds = await prisma.medicineMaster.findMany({ where: { id: { in: active.map((l) => l.medicineId) }, isActive: true } });
     const today = dateOnly(localDate());
 
@@ -290,13 +304,21 @@ export class PharmacyService {
           const have = l.quantity - remaining;
           throw new ConflictError(`Not enough usable stock of ${med.genericName}: ${have} available, ${l.quantity} requested`);
         }
-        await tx.prescriptionItem.update({ where: { id: l.prescriptionItemId }, data: { dispenseStatus: 'DISPENSED', dispensedAt: new Date(), medicineId: med.id } });
+        await tx.prescriptionItem.update({
+          where: { id: l.prescriptionItemId },
+          data: { dispenseStatus: inpatient ? 'PARTIALLY_DISPENSED' : 'DISPENSED', dispensedAt: new Date(), medicineId: med.id },
+        });
+      }
+
+      if (inpatient) {
+        await tx.pharmacyDispense.update({ where: { id: dispense.id }, data: { totalAmount: money(total) } });
+        return { dispenseId: dispense.id, dispenseNumber: dispense.dispenseNumber, invoiceId: null as string | null };
       }
 
       const remainingItems = await tx.prescriptionItem.count({ where: { prescriptionId, dispenseStatus: { not: 'DISPENSED' } } });
       if (remainingItems === 0) await tx.clinicalPrescription.update({ where: { id: prescriptionId }, data: { status: 'DISPENSED' } });
 
-      const invoiceId = await billingService.createInvoice(rx.patientId, { lines: billLines, encounterId: rx.encounterId }, auth, tx);
+      const invoiceId: string | null = await billingService.createInvoice(rx.patientId, { lines: billLines, encounterId: rx.encounterId }, auth, tx);
       await tx.pharmacyDispense.update({ where: { id: dispense.id }, data: { totalAmount: money(total), invoiceId } });
       return { dispenseId: dispense.id, dispenseNumber: dispense.dispenseNumber, invoiceId };
     });
@@ -307,9 +329,13 @@ export class PharmacyService {
       resource: 'PharmacyDispense',
       resourceId: result.dispenseId,
       requestId: auth?.requestId || 'req_unknown',
-      metadata: { dispenseNumber: result.dispenseNumber, invoiceId: result.invoiceId, prescriptionId, lines: active.length, narcotics: meds.filter((m) => m.isNarcotic).map((m) => m.code) },
+      metadata: { dispenseNumber: result.dispenseNumber, invoiceId: result.invoiceId, inpatient: admission?.admissionNumber ?? null, prescriptionId, lines: active.length, narcotics: meds.filter((m) => m.isNarcotic).map((m) => m.code) },
     });
-    return { ...(await this.getDispense(result.dispenseId)), invoice: toInvoiceDto(await billingService.get(result.invoiceId)) };
+    return {
+      ...(await this.getDispense(result.dispenseId)),
+      invoice: result.invoiceId ? toInvoiceDto(await billingService.get(result.invoiceId)) : null,
+      chargedToAdmission: admission?.admissionNumber ?? null,
+    };
   }
 
   async getDispense(id: string) {

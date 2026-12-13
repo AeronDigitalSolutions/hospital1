@@ -61,6 +61,7 @@ export function routeForNotification(data: Record<string, unknown> | undefined) 
   if (typeof data.labOrderId === 'string') router.push(`/report/lab/${data.labOrderId}`);
   else if (typeof data.radiologyOrderId === 'string') router.push(`/report/imaging/${data.radiologyOrderId}`);
   else if (typeof data.appointmentId === 'string') router.push(`/appointment/${data.appointmentId}`);
+  else if (typeof data.admissionId === 'string') router.push(`/admission/${data.admissionId}`);
   else if (typeof data.encounterId === 'string') router.push(`/visit/${data.encounterId}`);
   else router.push('/notifications');
 }

@@ -207,6 +207,7 @@ export class MasterDataService {
       { id: 'rm-emer-bay-a', wardId: 'ward-emer-01', code: 'RM_EMER_BAY_A', name: 'Emergency Bay A (Trauma & Resus)', roomType: 'ICU_BAY', maxOccupancy: 6, isActive: true, createdAt: now, updatedAt: now },
       { id: 'rm-mmw-101', wardId: 'ward-mmw-01', code: 'RM_MMW_101', name: 'MMW Bay 101', roomType: 'GENERAL', maxOccupancy: 6, isActive: true, createdAt: now, updatedAt: now },
       { id: 'rm-ticu-main', wardId: 'ward-ticu-01', code: 'RM_TICU_MAIN', name: 'Trauma ICU Central Bay', roomType: 'ICU_BAY', maxOccupancy: 6, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'rm-fmw-201', wardId: 'ward-fmw-01', code: 'RM_FMW_201', name: 'FMW Bay 201', roomType: 'GENERAL', maxOccupancy: 6, isActive: true, createdAt: now, updatedAt: now },
       { id: 'rm-pvt-201', wardId: 'ward-mmw-01', code: 'RM_PVT_201', name: 'Private Room 201', roomType: 'PRIVATE', maxOccupancy: 1, isActive: true, createdAt: now, updatedAt: now },
     ];
     await this.rooms.seed(rms);
@@ -214,12 +215,15 @@ export class MasterDataService {
     // 6. Beds
     const bds: Bed[] = [
       { id: 'bed-emr-01', wardId: 'ward-emer-01', roomId: 'rm-emer-bay-a', code: 'BED_EMR_01', name: 'Emergency Trolley 01', bedType: 'TRAUMA_BAY', status: 'AVAILABLE', dailyRate: 200, isActive: true, createdAt: now, updatedAt: now },
-      { id: 'bed-emr-02', wardId: 'ward-emer-01', roomId: 'rm-emer-bay-a', code: 'BED_EMR_02', name: 'Emergency Trolley 02', bedType: 'TRAUMA_BAY', status: 'OCCUPIED', dailyRate: 200, isActive: true, createdAt: now, updatedAt: now },
-      { id: 'bed-emr-03', wardId: 'ward-emer-01', roomId: 'rm-emer-bay-a', code: 'BED_EMR_03', name: 'Emergency Trolley 03', bedType: 'TRAUMA_BAY', status: 'CLEANING', dailyRate: 200, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-emr-02', wardId: 'ward-emer-01', roomId: 'rm-emer-bay-a', code: 'BED_EMR_02', name: 'Emergency Trolley 02', bedType: 'TRAUMA_BAY', status: 'AVAILABLE', dailyRate: 200, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-emr-03', wardId: 'ward-emer-01', roomId: 'rm-emer-bay-a', code: 'BED_EMR_03', name: 'Emergency Trolley 03', bedType: 'TRAUMA_BAY', status: 'AVAILABLE', dailyRate: 200, isActive: true, createdAt: now, updatedAt: now },
       { id: 'bed-mmw-101-1', wardId: 'ward-mmw-01', roomId: 'rm-mmw-101', code: 'BED_MMW_101_1', name: 'Bed 101-1', bedType: 'STANDARD', status: 'AVAILABLE', dailyRate: 150, isActive: true, createdAt: now, updatedAt: now },
-      { id: 'bed-mmw-101-2', wardId: 'ward-mmw-01', roomId: 'rm-mmw-101', code: 'BED_MMW_101_2', name: 'Bed 101-2', bedType: 'STANDARD', status: 'OCCUPIED', dailyRate: 150, isActive: true, createdAt: now, updatedAt: now },
-      { id: 'bed-ticu-01', wardId: 'ward-ticu-01', roomId: 'rm-ticu-main', code: 'BED_TICU_01', name: 'ICU Bed 01 (Ventilator)', bedType: 'ICU_VENTILATOR', status: 'OCCUPIED', dailyRate: 2500, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-mmw-101-2', wardId: 'ward-mmw-01', roomId: 'rm-mmw-101', code: 'BED_MMW_101_2', name: 'Bed 101-2', bedType: 'STANDARD', status: 'AVAILABLE', dailyRate: 150, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-ticu-01', wardId: 'ward-ticu-01', roomId: 'rm-ticu-main', code: 'BED_TICU_01', name: 'ICU Bed 01 (Ventilator)', bedType: 'ICU_VENTILATOR', status: 'AVAILABLE', dailyRate: 2500, isActive: true, createdAt: now, updatedAt: now },
       { id: 'bed-ticu-02', wardId: 'ward-ticu-01', roomId: 'rm-ticu-main', code: 'BED_TICU_02', name: 'ICU Bed 02 (Ventilator)', bedType: 'ICU_VENTILATOR', status: 'AVAILABLE', dailyRate: 2500, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-fmw-201-1', wardId: 'ward-fmw-01', roomId: 'rm-fmw-201', code: 'BED_FMW_201_1', name: 'Bed 201-1 (Female)', bedType: 'STANDARD', status: 'AVAILABLE', dailyRate: 150, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-fmw-201-2', wardId: 'ward-fmw-01', roomId: 'rm-fmw-201', code: 'BED_FMW_201_2', name: 'Bed 201-2 (Female)', bedType: 'STANDARD', status: 'AVAILABLE', dailyRate: 150, isActive: true, createdAt: now, updatedAt: now },
+      { id: 'bed-fmw-201-3', wardId: 'ward-fmw-01', roomId: 'rm-fmw-201', code: 'BED_FMW_201_3', name: 'Bed 201-3 (Female)', bedType: 'OXYGEN_SUPPORTED', status: 'AVAILABLE', dailyRate: 300, isActive: true, createdAt: now, updatedAt: now },
       { id: 'bed-pvt-201', wardId: 'ward-mmw-01', roomId: 'rm-pvt-201', code: 'BED_PVT_201', name: 'Deluxe Private Bed 201', bedType: 'STANDARD', status: 'AVAILABLE', dailyRate: 1200, isActive: true, createdAt: now, updatedAt: now },
     ];
     await this.beds.seed(bds);
@@ -907,8 +911,17 @@ export class MasterDataService {
     return bed;
   }
 
+  /** Occupancy is driven by admissions: master data cannot mark a bed occupied or free an occupied one. */
+  private guardOccupancy(bed: Bed, next: { status?: string; isActive?: boolean; wardId?: string }) {
+    if (next.status === 'OCCUPIED' && bed.status !== 'OCCUPIED') throw new ConflictError('Beds become occupied by admitting a patient (IPD)');
+    if (bed.status === 'OCCUPIED' && ((next.status && next.status !== 'OCCUPIED') || next.isActive === false || (next.wardId && next.wardId !== bed.wardId))) {
+      throw new ConflictError('This bed is occupied. Discharge or transfer the patient first.');
+    }
+  }
+
   async updateBed(id: string, data: UpdateBedInput, auth?: AuthContext): Promise<Bed> {
     const bed = await this.getBedById(id);
+    this.guardOccupancy(bed, { status: data.status, isActive: data.isActive, wardId: data.wardId });
     if (data.wardId) data.wardId = (await this.getWardById(data.wardId)).id;
     if (data.roomId) data.roomId = (await this.getRoomById(data.roomId)).id;
 
@@ -943,6 +956,7 @@ export class MasterDataService {
 
   async updateBedStatus(id: string, input: UpdateBedStatusInput, auth?: AuthContext): Promise<Bed> {
     const bed = await this.getBedById(id);
+    this.guardOccupancy(bed, { status: input.status });
     const validStatuses: BedStatus[] = ['AVAILABLE', 'OCCUPIED', 'CLEANING', 'RESERVED', 'MAINTENANCE'];
     if (!validStatuses.includes(input.status as BedStatus)) {
       throw new ValidationError(`Invalid bed status '${input.status}'. Allowed: ${validStatuses.join(', ')}`);
@@ -963,6 +977,7 @@ export class MasterDataService {
 
   async deactivateBed(id: string, auth?: AuthContext): Promise<Bed> {
     const bed = await this.getBedById(id);
+    this.guardOccupancy(bed, { isActive: false });
     const deactivated = { ...bed, isActive: false, updatedAt: new Date() };
     await this.beds.save(deactivated);
     return deactivated;

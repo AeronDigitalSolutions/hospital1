@@ -8,7 +8,9 @@ export type NotificationKind =
   | 'LAB_REPORT_READY'
   | 'RADIOLOGY_REPORT_READY'
   | 'CRITICAL_LAB_RESULT'
-  | 'CONSULTATION_COMPLETED';
+  | 'CONSULTATION_COMPLETED'
+  | 'ADMITTED'
+  | 'DISCHARGED';
 
 interface NotifyInput {
   kind: NotificationKind;

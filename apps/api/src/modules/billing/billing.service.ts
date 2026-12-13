@@ -109,7 +109,7 @@ async function tariffFor(investigationId: string | null) {
 
 export class BillingService {
   /** Everything chargeable for a patient that is not on any invoice yet. */
-  async unbilledCharges(patientId: string): Promise<Charge[]> {
+  async unbilledCharges(patientId: string, filter: { encounterId?: string } = {}): Promise<Charge[]> {
     const billed = new Set(
       (
         await prisma.invoiceItem.findMany({
@@ -121,7 +121,7 @@ export class BillingService {
     const charges: Charge[] = [];
 
     // Consultations: completed or in-progress visits booked through an appointment.
-    const appts = await prisma.appointment.findMany({
+    const appts = filter.encounterId ? [] : await prisma.appointment.findMany({
       where: { patientId, status: { in: ['CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED'] }, invoice: null },
       include: { doctor: { include: { staffProfile: true } } },
     });
@@ -142,7 +142,7 @@ export class BillingService {
     }
 
     const labItems = await prisma.labOrderItem.findMany({
-      where: { labOrder: { patientId }, status: { not: 'CANCELLED' } },
+      where: { labOrder: { patientId, ...(filter.encounterId ? { encounterId: filter.encounterId } : {}) }, status: { not: 'CANCELLED' } },
       include: { labOrder: true },
     });
     for (const i of labItems) {
@@ -161,7 +161,9 @@ export class BillingService {
       });
     }
 
-    const imaging = await prisma.radiologyOrder.findMany({ where: { patientId, status: { not: 'CANCELLED' } } });
+    const imaging = await prisma.radiologyOrder.findMany({
+      where: { patientId, status: { not: 'CANCELLED' }, ...(filter.encounterId ? { encounterId: filter.encounterId } : {}) },
+    });
     for (const r of imaging) {
       if (billed.has(`RADIOLOGY:${r.id}`)) continue;
       const t = await tariffFor(r.investigationId);
@@ -175,6 +177,32 @@ export class BillingService {
         quantity: 1,
         tariffCode: t?.code ?? null,
         priced: Boolean(t),
+      });
+    }
+
+    // Medicines issued to inpatients are charged to the stay (no bill at the pharmacy counter).
+    const issued = await prisma.dispenseItem.findMany({
+      where: { dispense: { patientId, invoiceId: null } },
+      include: { dispense: { select: { dispensedAt: true, dispenseNumber: true, prescriptionId: true } } },
+    });
+    const rxIds = Array.from(new Set(issued.map((i) => i.dispense.prescriptionId).filter((x): x is string => Boolean(x))));
+    const rxEncounter = new Map(
+      (await prisma.clinicalPrescription.findMany({ where: { id: { in: rxIds } }, select: { id: true, encounterId: true } })).map((r) => [r.id, r.encounterId])
+    );
+    for (const i of issued) {
+      const net = i.quantity - i.returnedQuantity;
+      if (net <= 0 || billed.has(`PHARMACY:${i.id}`)) continue;
+      if (filter.encounterId && rxEncounter.get(i.dispense.prescriptionId ?? '') !== filter.encounterId) continue;
+      charges.push({
+        source: 'PHARMACY',
+        sourceRefId: i.id,
+        description: `${i.medicineName} (batch ${i.batchNumber}, ${i.dispense.dispenseNumber})`,
+        date: i.dispense.dispensedAt.toISOString().slice(0, 10),
+        unitPrice: dec(i.unitPrice),
+        schemePrice: null,
+        quantity: net,
+        tariffCode: null,
+        priced: true,
       });
     }
     return charges;
@@ -410,8 +438,21 @@ export class BillingService {
       await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${found.id} FOR UPDATE`;
       const cur = await tx.invoice.findUniqueOrThrow({ where: { id: found.id }, include: { items: true } });
       if (cur.status === 'CANCELLED') throw new ConflictError('Bill is already cancelled');
-      if (dec(cur.paidAmount) - dec(cur.refundedAmount) > 0) throw new ConflictError('Refund the payments before cancelling this bill');
-      if (cur.items.some((i) => i.source === 'PHARMACY')) {
+      // An inpatient final bill can be withdrawn (e.g. late charges) while the patient is still in:
+      // the deposits applied to it go back to the admission.
+      const admission = await tx.admission.findFirst({ where: { finalInvoiceId: cur.id } });
+      if (admission && admission.status === 'DISCHARGED') throw new ConflictError('The patient has been discharged; this final bill cannot be cancelled');
+      const depositApplied = admission
+        ? (await tx.paymentTransaction.findMany({ where: { invoiceId: cur.id, paymentMethod: 'DEPOSIT' } })).reduce((s2, t) => s2 + dec(t.amount), 0)
+        : 0;
+      if (dec(cur.paidAmount) - depositApplied - dec(cur.refundedAmount) > 0.001) throw new ConflictError('Refund the payments before cancelling this bill');
+      if (admission) {
+        await tx.paymentTransaction.deleteMany({ where: { invoiceId: cur.id, paymentMethod: 'DEPOSIT' } });
+        await tx.admissionDeposit.updateMany({ where: { appliedInvoiceId: cur.id }, data: { appliedInvoiceId: null } });
+        await tx.invoice.update({ where: { id: cur.id }, data: { paidAmount: dec(cur.paidAmount) - depositApplied } });
+        await tx.admission.update({ where: { id: admission.id }, data: { finalInvoiceId: null } });
+      }
+      if (!admission && cur.items.some((i) => i.source === 'PHARMACY')) {
         throw new ConflictError('Pharmacy bills are reversed by returning the medicines at the pharmacy');
       }
       await tx.invoice.update({ where: { id: cur.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason, appointmentId: null } });
@@ -451,7 +492,15 @@ export class BillingService {
   async dailyCollection(date = localDate()) {
     const from = localDateTimeToInstant(date, '00:00');
     const to = localDateTimeToInstant(addDays(date, 1), '00:00');
-    const rows = await prisma.paymentTransaction.findMany({ where: { paidAt: { gte: from, lt: to } }, orderBy: { paidAt: 'asc' } });
+    // Deposits count when they are collected; applying one to the final bill moves no money.
+    const rows = (await prisma.paymentTransaction.findMany({ where: { paidAt: { gte: from, lt: to }, paymentMethod: { not: 'DEPOSIT' } }, orderBy: { paidAt: 'asc' } })).map((r) => ({
+      amount: r.amount,
+      type: r.type,
+      paymentMethod: r.paymentMethod,
+      collectedById: r.collectedById,
+    }));
+    const deposits = await prisma.admissionDeposit.findMany({ where: { collectedAt: { gte: from, lt: to } } });
+    for (const d of deposits) rows.push({ amount: d.amount, type: 'PAYMENT', paymentMethod: d.method, collectedById: d.collectedById });
     const byMethod: Record<string, { payments: number; refunds: number; count: number }> = {};
     const byCollector: Record<string, { payments: number; refunds: number }> = {};
     let payments = 0;
@@ -477,6 +526,7 @@ export class BillingService {
     return {
       date,
       invoicesRaised: invoices,
+      depositsCollected: money(deposits.reduce((sum, d) => sum + dec(d.amount), 0)),
       totalCollected: money(payments),
       totalRefunded: money(refunds),
       net: money(payments - refunds),
