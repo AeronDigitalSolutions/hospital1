@@ -108,18 +108,20 @@ export default function ConsultationPage() {
   }
 
   const done = data.encounter.status === 'COMPLETED';
-  const inpatient = data.encounter.type === 'IPD';
+  const emergency = data.encounter.type === 'EMERGENCY';
+  // Inpatient stays and emergency cases are closed from their own screens (discharge / disposition).
+  const inpatient = data.encounter.type === 'IPD' || emergency;
   const p = data.patient;
 
   return (
     <ProtectedRoute requiredPermissions={['OPD.ACCESS']}>
       <PageContainer
-        title={inpatient ? 'Inpatient orders & investigations' : `Consultation · Token ${data.appointment?.tokenNumber ?? '—'}`}
+        title={emergency ? 'Emergency notes, orders & medicines' : inpatient ? 'Inpatient orders & investigations' : `Consultation · Token ${data.appointment?.tokenNumber ?? '—'}`}
         subtitle={`${data.encounter.encounterNumber} · ${data.encounter.department} · ${data.encounter.reasonForVisit}`}
-        breadcrumbs={inpatient ? [{ label: 'IPD', href: '/ipd' }, { label: 'Orders', current: true }] : [{ label: 'OPD', href: '/opd' }, { label: 'Consultation', current: true }]}
+        breadcrumbs={emergency ? [{ label: 'Emergency', href: '/emergency' }, { label: 'Orders', current: true }] : inpatient ? [{ label: 'IPD', href: '/ipd' }, { label: 'Orders', current: true }] : [{ label: 'OPD', href: '/opd' }, { label: 'Consultation', current: true }]}
         actions={
           <div className="flex gap-2 print:hidden">
-            <Button variant="outline" size="sm" onClick={() => (inpatient ? router.back() : router.push('/opd'))}>{inpatient ? 'Back to chart' : 'Back to queue'}</Button>
+            <Button variant="outline" size="sm" onClick={() => (inpatient ? router.back() : router.push('/opd'))}>{emergency ? 'Back to case' : inpatient ? 'Back to chart' : 'Back to queue'}</Button>
             {data.prescriptions.length > 0 && (
               <Button variant="outline" size="sm" onClick={() => window.print()}>
                 <Printer className="w-3.5 h-3.5 mr-1.5" /> Print prescription
@@ -145,7 +147,7 @@ export default function ConsultationPage() {
           )}
           {done && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-sm flex gap-2">
-              <CheckCircle2 className="w-4 h-4 mt-0.5" /> {inpatient ? 'Patient discharged.' : 'Consultation completed.'} The record is now read-only.
+              <CheckCircle2 className="w-4 h-4 mt-0.5" /> {emergency ? 'Emergency case closed.' : inpatient ? 'Patient discharged.' : 'Consultation completed.'} The record is now read-only.
             </div>
           )}
           {error && (

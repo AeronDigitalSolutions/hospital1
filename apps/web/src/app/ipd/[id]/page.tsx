@@ -139,7 +139,7 @@ export default function AdmissionChartPage() {
               </span>
               {a.isMlc && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">MLC</span>}
               {a.schemeCode && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">{a.schemeCode}</span>}
-              <span className="text-xs text-slate-600">{a.patient.age ?? '?'}y {a.patient.gender.charAt(0)} · Dr {a.attendingDoctor?.name ?? a.admittingDoctor.name}</span>
+              <span className="text-xs text-slate-600">{a.patient.age ?? '?'}y {a.patient.gender.charAt(0)} · Dr {(a.attendingDoctor?.name ?? a.admittingDoctor?.name ?? '').replace(/^Dr\.?\s*/, '')}</span>
             </div>
             <div role="tablist" className="flex flex-wrap gap-2">
               {tabs.filter((t) => t[2]).map(([k, label]) => (

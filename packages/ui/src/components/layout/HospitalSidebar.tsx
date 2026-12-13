@@ -139,7 +139,7 @@ export const HOSPITAL_NAV_GROUPS: SidebarNavGroup[] = [
         href: '/emergency',
         icon: ShieldAlert,
         badge: 'RED',
-        description: 'High-acuity triage (Red/Amber/Green), trauma resuscitation & acute care',
+        description: 'Arrivals, triage (Red/Yellow/Green), resuscitation, MLC & disposition',
         category: 'Acute & Emergency',
         allowedRoles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'DOCTOR', 'NURSE', 'REGISTRATION_DESK', 'ICU_STAFF'],
       },

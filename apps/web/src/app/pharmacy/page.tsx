@@ -29,6 +29,8 @@ interface QueueRow {
   items: QueueItem[];
   /** Set when the patient is admitted: issue to the ward, charged to the stay's final bill. */
   inpatient?: { admissionNumber: string; ward: string; bed: string } | null;
+  /** Open emergency case: issued to the department, billed with the case. */
+  emergency?: { caseNumber: string; bed: string | null } | null;
 }
 interface StockRow {
   medicineId: string;
@@ -157,6 +159,7 @@ function DispenseQueue() {
               <div className="text-xs text-slate-500">{r.prescriptionNumber} · {new Date(r.createdAt).toLocaleString()} · {r.items.length} medicine(s)</div>
             </div>
             <div className="flex flex-wrap gap-2 self-center">
+              {r.emergency && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Emergency · {r.emergency.caseNumber}{r.emergency.bed ? `, ${r.emergency.bed}` : ''}</span>}
               {r.inpatient && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">Inpatient · {r.inpatient.ward}, {r.inpatient.bed}</span>}
               {r.patient.allergies.length > 0 && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Allergy: {r.patient.allergies.join(', ')}</span>}
             </div>
@@ -170,7 +173,9 @@ function DispenseQueue() {
                 setNotice(
                   d.invoice
                     ? `${d.dispenseNumber} dispensed. Bill ${d.invoice.invoiceNumber}: ${inr(d.invoice.payableAmount)} to collect.`
-                    : `${d.dispenseNumber} issued to ${r.inpatient?.ward ?? 'the ward'}. Charged to admission ${r.inpatient?.admissionNumber ?? ''}.`
+                    : r.emergency
+                      ? `${d.dispenseNumber} issued to Emergency. Charged to case ${r.emergency.caseNumber}.`
+                      : `${d.dispenseNumber} issued to ${r.inpatient?.ward ?? 'the ward'}. Charged to admission ${r.inpatient?.admissionNumber ?? ''}.`
                 );
                 setBill(d.invoice ?? null);
                 setOpen(null);
@@ -252,7 +257,7 @@ function DispenseForm({ row, stock, canDispense, onDone, onError }: { row: Queue
       </table>
       {canDispense && (
         <Button variant="primary" size="sm" disabled={busy} onClick={submit}>
-          <Pill className="w-4 h-4 mr-1.5" /> {busy ? 'Dispensing…' : row.inpatient ? 'Issue to ward' : 'Dispense and bill'}
+          <Pill className="w-4 h-4 mr-1.5" /> {busy ? 'Dispensing…' : row.emergency ? 'Issue to emergency' : row.inpatient ? 'Issue to ward' : 'Dispense and bill'}
         </Button>
       )}
     </div>

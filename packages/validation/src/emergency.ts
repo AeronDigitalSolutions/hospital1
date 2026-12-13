@@ -103,3 +103,62 @@ export const erDispositionSchema = z
     if (['LAMA', 'ABSCONDED'].includes(v.disposition) && !v.notes?.trim()) ctx.addIssue({ code: 'custom', path: ['notes'], message: 'Record the circumstances' });
   });
 export type ErDispositionInput = z.infer<typeof erDispositionSchema>;
+
+export type Acuity = (typeof ER_ACUITIES)[number];
+
+export interface Vitals {
+  heartRate?: number | null;
+  bloodPressureSystolic?: number | null;
+  bloodPressureDiastolic?: number | null;
+  respiratoryRate?: number | null;
+  temperature?: number | null;
+  spo2?: number | null;
+  painScore?: number | null;
+}
+export interface VitalAlert {
+  level: 'RED' | 'YELLOW';
+  label: string;
+}
+
+/**
+ * Warning signs in a set of vitals (adult thresholds). RED: needs immediate attention;
+ * YELLOW: abnormal, needs a doctor soon. Temperatures above 45 are taken as °F.
+ */
+export function vitalAlerts(v: Vitals, gcs?: number | null): VitalAlert[] {
+  const out: VitalAlert[] = [];
+  const add = (level: 'RED' | 'YELLOW', label: string) => out.push({ level, label });
+  const { heartRate: hr, bloodPressureSystolic: sbp, bloodPressureDiastolic: dbp, respiratoryRate: rr, spo2, painScore: pain } = v;
+  const temp = v.temperature == null ? null : v.temperature > 45 ? ((v.temperature - 32) * 5) / 9 : v.temperature;
+  if (spo2 != null) {
+    if (spo2 < 90) add('RED', `SpO₂ ${spo2}%`);
+    else if (spo2 < 94) add('YELLOW', `SpO₂ ${spo2}%`);
+  }
+  if (sbp != null) {
+    if (sbp < 90) add('RED', `BP ${sbp}/${dbp ?? '?'}`);
+    else if (sbp < 100 || sbp >= 200 || (dbp ?? 0) >= 120) add('YELLOW', `BP ${sbp}/${dbp ?? '?'}`);
+  }
+  if (hr != null) {
+    if (hr < 40 || hr > 140) add('RED', `Pulse ${hr}`);
+    else if (hr < 50 || hr > 120) add('YELLOW', `Pulse ${hr}`);
+  }
+  if (rr != null) {
+    if (rr < 8 || rr > 30) add('RED', `Resp ${rr}/min`);
+    else if (rr > 24) add('YELLOW', `Resp ${rr}/min`);
+  }
+  if (temp != null && (temp >= 39.5 || temp < 35)) add('YELLOW', `Temp ${Math.round(temp * 10) / 10}°C`);
+  if (gcs != null) {
+    if (gcs <= 8) add('RED', `GCS ${gcs}`);
+    else if (gcs <= 13) add('YELLOW', `GCS ${gcs}`);
+  }
+  if (pain != null && pain >= 8) add('YELLOW', `Pain ${pain}/10`);
+  return out;
+}
+
+/** Acuity the vitals and danger signs point to. The nurse may go higher; going lower needs a reason. */
+export function suggestAcuity(v: Vitals, gcs: number | null | undefined, signs: readonly string[]): Acuity {
+  const alerts = vitalAlerts(v, gcs);
+  if (alerts.some((a) => a.level === 'RED') || signs.some((s) => (ER_RED_SIGNS as readonly string[]).includes(s))) return 'RED';
+  if (alerts.length || signs.some((s) => (ER_YELLOW_SIGNS as readonly string[]).includes(s))) return 'YELLOW';
+  return 'GREEN';
+}
+

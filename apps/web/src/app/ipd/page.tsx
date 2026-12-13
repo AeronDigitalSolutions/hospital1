@@ -131,6 +131,12 @@ function IpdInner() {
                           <div className="text-[11px]">{b.admission.patient.uhid}{b.admission.status === 'DISCHARGE_INITIATED' ? ' · discharge in progress' : ''}</div>
                         </button>
                       )}
+                      {b.emergencyCase && (
+                        <button type="button" onClick={() => router.push(`/emergency/${b.emergencyCase!.id}`)} className="mt-1 text-left w-full hover:underline">
+                          <div className="font-semibold">{b.emergencyCase.patient.name}</div>
+                          <div className="text-[11px]">Emergency {b.emergencyCase.caseNumber}{b.emergencyCase.acuity ? ` · ${b.emergencyCase.acuity}` : ''}</div>
+                        </button>
+                      )}
                       {b.status === 'AVAILABLE' && hasPermission('IPD.ADMIT') && (
                         <button type="button" onClick={() => { setAdmitBed(b); setNotice(null); }} className="mt-1 flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline">
                           <UserPlus className="w-3.5 h-3.5" /> Admit here

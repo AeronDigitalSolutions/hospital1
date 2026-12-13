@@ -208,6 +208,7 @@ export interface WardBoard {
     status: 'AVAILABLE' | 'OCCUPIED' | 'CLEANING' | 'RESERVED' | 'MAINTENANCE';
     dailyRate: number;
     admission: { id: string; admissionNumber: string; status: string; patient: { name: string; uhid: string; gender: string }; admissionDate: string } | null;
+    emergencyCase?: { id: string; caseNumber: string; acuity: string | null; patient: { name: string; uhid: string } } | null;
   }>;
 }
 
@@ -217,3 +218,83 @@ export const ADMISSION_STATUS_LABEL: Record<AdmissionView['status'], string> = {
   DISCHARGED: 'Discharged',
   CANCELLED: 'Cancelled',
 };
+
+export type Acuity = 'RED' | 'YELLOW' | 'GREEN';
+export interface ErCase {
+  id: string;
+  caseNumber: string;
+  encounterId: string;
+  status: 'WAITING' | 'TRIAGED' | 'IN_TREATMENT' | 'DISPOSED';
+  patient: { id: string; uhid: string; name: string; gender: string; age: number | null; ageEstimated: boolean };
+  isUnidentified: boolean;
+  arrivalAt: string;
+  arrivalMode: string;
+  broughtBy: string | null;
+  broughtByPhone: string | null;
+  referredFrom: string | null;
+  chiefComplaint: string;
+  acuity: Acuity | null;
+  suggestedAcuity: Acuity | null;
+  acuityOverrideReason: string | null;
+  dangerSigns: string[];
+  gcsScore: number | null;
+  triageNotes: string | null;
+  triagedAt: string | null;
+  triagedBy: string | null;
+  bed: { id: string; code: string; name: string } | null;
+  doctor: { id: string; name: string | null } | null;
+  seenAt: string | null;
+  waitingMinutes: number;
+  targetMinutes: number | null;
+  overdue: boolean;
+  resuscitation: { startedAt: string; endedAt: string | null; active: boolean } | null;
+  isMlc: boolean;
+  mlcNumber: string | null;
+  policeStation: string | null;
+  policeInformedAt: string | null;
+  disposition: string | null;
+  dispositionAt: string | null;
+  dispositionBy: string | null;
+  dispositionNotes: string | null;
+  referredTo: string | null;
+  timeOfDeath: string | null;
+  admissionId: string | null;
+  latestVitals: {
+    heartRate: number | null;
+    bloodPressureSystolic: number | null;
+    bloodPressureDiastolic: number | null;
+    respiratoryRate: number | null;
+    temperature: number | null;
+    spo2: number | null;
+    painScore: number | null;
+    recordedAt?: string;
+  } | null;
+  alerts: Array<{ level: 'RED' | 'YELLOW'; label: string }>;
+  timeline?: Array<{ type: string; at: string; by: string | null; details: Record<string, unknown> | null }>;
+}
+
+export const ACUITY_STYLE: Record<Acuity | 'NONE', { label: string; chip: string; bar: string }> = {
+  RED: { label: 'Red — immediate', chip: 'bg-rose-600 text-white', bar: 'border-l-rose-600' },
+  YELLOW: { label: 'Yellow — urgent', chip: 'bg-amber-400 text-amber-950', bar: 'border-l-amber-400' },
+  GREEN: { label: 'Green — non-urgent', chip: 'bg-emerald-600 text-white', bar: 'border-l-emerald-600' },
+  NONE: { label: 'Awaiting triage', chip: 'bg-slate-700 text-white', bar: 'border-l-slate-400' },
+};
+
+export const ER_ARRIVAL_LABEL: Record<string, string> = {
+  WALK_IN: 'Walk-in',
+  AMBULANCE_108: 'Ambulance (108)',
+  AMBULANCE_PRIVATE: 'Private ambulance',
+  POLICE: 'Brought by police',
+  REFERRED_IN: 'Referred in',
+};
+
+export const ER_DISPOSITION_LABEL: Record<string, string> = {
+  ADMITTED: 'Admitted',
+  DISCHARGED: 'Discharged home',
+  REFERRED: 'Referred out',
+  LAMA: 'Left against advice (LAMA)',
+  ABSCONDED: 'Absconded',
+  DECEASED: 'Died',
+};
+
+export const minutesLabel = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`);
