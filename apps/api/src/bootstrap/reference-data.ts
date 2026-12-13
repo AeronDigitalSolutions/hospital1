@@ -261,6 +261,7 @@ export async function ensureDemoFixtures(): Promise<void> {
     { id: 'usr_lab_senior', username: 'lab.senior', email: 'lab.senior@chikitsaalye.org', fullName: 'Dr. Neha Rastogi (Pathologist)', role: SYSTEM_ROLES.LAB_TECHNICIAN, department: 'Pathology' },
     { id: 'usr_radiologist', username: 'dr.radiology', email: 'radiology@chikitsaalye.org', fullName: 'Dr. Arun Mehta (Radiologist)', role: SYSTEM_ROLES.RADIOLOGIST, department: 'Radiodiagnosis' },
     { id: 'usr_pharmacist', username: 'pharmacist', email: 'pharmacy@chikitsaalye.org', fullName: 'Manoj Yadav (Pharmacist)', role: SYSTEM_ROLES.PHARMACIST, department: 'Pharmacy' },
+    { id: 'usr_md_office', username: 'md.office', email: 'md.office@chikitsaalye.org', fullName: 'Medical Superintendent (Office)', role: SYSTEM_ROLES.HOSPITAL_LEADERSHIP, department: 'Hospital Administration' },
     { id: 'usr_billing_op', username: 'billing.user', email: 'billing@chikitsaalye.org', fullName: 'Rajesh Gupta', role: SYSTEM_ROLES.BILLING_OPERATOR, department: 'Central Cashier & Billing' },
     { id: 'usr_patient_ramesh', username: 'patient.ramesh', email: 'ramesh.verma@example.com', fullName: 'Ramesh Verma', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_ramesh_id' },
     { id: 'usr_patient_priya', username: 'patient.priya', email: 'priya.singh@example.com', fullName: 'Priya Singh', role: SYSTEM_ROLES.PATIENT, patientId: 'patient_priya_id' },

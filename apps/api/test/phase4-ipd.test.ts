@@ -192,8 +192,10 @@ describe('Phase 4: inpatient care (IPD)', () => {
     });
 
     it('nurse charts doses once; held doses need a reason; times must match the order', async () => {
-      const am = localDateTimeToInstant(localDate(), '08:00').toISOString();
-      const pm = localDateTimeToInstant(localDate(), '20:00').toISOString();
+      // Yesterday's doses (the order was written yesterday 07:00), so the test does not depend on the time of day.
+      const day = addDays(localDate(), -1);
+      const am = localDateTimeToInstant(day, '08:00').toISOString();
+      const pm = localDateTimeToInstant(day, '20:00').toISOString();
       const ok = await request(app).post(`/api/v1/ipd/admissions/${admissionId}/mar`).set(auth(nurse)).send({ prescriptionItemId: pcmItem, scheduledAt: am, status: 'GIVEN' });
       expect(ok.status).toBe(201);
       const again = await request(app).post(`/api/v1/ipd/admissions/${admissionId}/mar`).set(auth(nurse)).send({ prescriptionItemId: pcmItem, scheduledAt: am, status: 'GIVEN' });
@@ -205,7 +207,7 @@ describe('Phase 4: inpatient care (IPD)', () => {
       const wrong = await request(app)
         .post(`/api/v1/ipd/admissions/${admissionId}/mar`)
         .set(auth(nurse))
-        .send({ prescriptionItemId: ceftItem, scheduledAt: localDateTimeToInstant(localDate(), '10:00').toISOString(), status: 'GIVEN' });
+        .send({ prescriptionItemId: ceftItem, scheduledAt: localDateTimeToInstant(day, '10:00').toISOString(), status: 'GIVEN' });
       expect(wrong.status).toBe(400);
       const doctorTry = await request(app).post(`/api/v1/ipd/admissions/${admissionId}/mar`).set(auth(doctor)).send({ prescriptionItemId: ceftItem, scheduledAt: am, status: 'GIVEN' });
       expect(doctorTry.status).toBe(403);
@@ -214,7 +216,9 @@ describe('Phase 4: inpatient care (IPD)', () => {
     it('a stopped order cannot be charted or issued', async () => {
       const stop = await request(app).post(`/api/v1/ipd/admissions/${admissionId}/orders/${ceftItem}/stop`).set(auth(doctor));
       expect(stop.status).toBe(200);
-      const ceft = stop.body.data.items.find((i: any) => i.prescriptionItemId === ceftItem);
+      // Yesterday's chart always lists the order (today's may have no doses left before the stop).
+      const y = await request(app).get(`/api/v1/ipd/admissions/${admissionId}/mar?date=${addDays(localDate(), -1)}`).set(auth(nurse));
+      const ceft = y.body.data.items.find((i: any) => i.prescriptionItemId === ceftItem);
       expect(ceft.stopped).toBe(true);
       const late = await request(app)
         .post(`/api/v1/ipd/admissions/${admissionId}/mar`)
