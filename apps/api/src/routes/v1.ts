@@ -23,7 +23,7 @@ import { notificationsRouter } from '../modules/notifications/index.js';
 import { reportsRouter } from '../modules/reports/index.js';
 import { analyticsRouter } from '../modules/analytics/index.js';
 import { adminRouter } from '../modules/admin/index.js';
-import { integrationsRouter } from '../modules/integrations/index.js';
+import { integrationsRouter, fhirRouter, abdmRouter, abdmCallbackRouter } from '../modules/integrations/index.js';
 import { patientAuthRouter, meRouter } from '../modules/patient-app/patient-app.routes.js';
 
 export const v1Router = Router();
@@ -66,3 +66,9 @@ v1Router.use('/reports', reportsRouter);
 v1Router.use('/analytics', analyticsRouter);
 v1Router.use('/admin', adminRouter);
 v1Router.use('/integrations', integrationsRouter);
+
+// Health information exchange: FHIR documents, ABDM (staff desk + gateway callbacks)
+v1Router.use('/fhir', fhirRouter);
+// Gateway callbacks are signed by ABDM, not a staff login; mounted before the staff router.
+v1Router.use('/abdm/api/v3', abdmCallbackRouter);
+v1Router.use('/abdm', abdmRouter);

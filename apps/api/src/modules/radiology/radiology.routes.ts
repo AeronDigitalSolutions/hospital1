@@ -31,6 +31,9 @@ radiologyRouter.post('/orders/:id/start', requirePermission('RADIOLOGY.WRITE'), 
 radiologyRouter.post('/orders/:id/report', requirePermission('RADIOLOGY.WRITE'), validateBody(radiologyReportSchema2), wrap(async (req, res) => {
   sendSuccess(req, res, await radiologyService.report(req.params.id, req.body, req.auth));
 }));
+radiologyRouter.post('/orders/:id/images/lookup', requirePermission('RADIOLOGY.READ'), wrap(async (req, res) => {
+  sendSuccess(req, res, await radiologyService.findImages(req.params.id, req.auth));
+}));
 radiologyRouter.post('/orders/:id/cancel', requirePermission('RADIOLOGY.WRITE'), validateBody(labCancelSchema), wrap(async (req, res) => {
   sendSuccess(req, res, await radiologyService.cancel(req.params.id, req.body.reason, req.auth));
 }));

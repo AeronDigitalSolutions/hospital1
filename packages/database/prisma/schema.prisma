@@ -299,6 +299,7 @@ model Patient {
   icuObservations    IcuObservation[]
   fluidEntries       FluidBalanceEntry[]
   devices            PatientDevice[]
+  abdmCareContexts   AbdmCareContext[]
   dischargeSummaries DischargeSummary[]
   invoices           Invoice[]
 
@@ -1411,29 +1412,33 @@ model InvestigationParameter {
 }
 
 model RadiologyOrder {
-  id              String    @id @default(uuid())
-  orderNumber     String    @unique // e.g. RAD-2026-000001
-  patientId       String
-  encounterId     String
-  doctorId        String
-  investigationId String?
-  modality        String // XRAY, CT, MRI, ULTRASOUND, ECG, OTHER
-  procedureName   String
-  clinicalNotes   String?
-  urgency         String    @default("ROUTINE")
-  status          String    @default("ORDERED") // ORDERED, SCHEDULED, IN_PROGRESS, REPORTED, CANCELLED
-  scheduledAt     DateTime?
-  performedAt     DateTime?
-  accessionNumber String?   @unique
-  dicomStudyUid   String?
-  findings        String?
-  impression      String?
-  reportedById    String?
-  reportedAt      DateTime?
-  cancelledAt     DateTime?
-  cancelReason    String?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @default(now()) @updatedAt
+  id                String    @id @default(uuid())
+  orderNumber       String    @unique // e.g. RAD-2026-000001
+  patientId         String
+  encounterId       String
+  doctorId          String
+  investigationId   String?
+  modality          String // XRAY, CT, MRI, ULTRASOUND, ECG, OTHER
+  procedureName     String
+  clinicalNotes     String?
+  urgency           String    @default("ROUTINE")
+  status            String    @default("ORDERED") // ORDERED, SCHEDULED, IN_PROGRESS, REPORTED, CANCELLED
+  scheduledAt       DateTime?
+  performedAt       DateTime?
+  accessionNumber   String?   @unique
+  dicomStudyUid     String?
+  findings          String?
+  impression        String?
+  reportedById      String?
+  reportedAt        DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?
+  /// PACS: set when the study is found in the image archive (DICOMweb lookup by accession number).
+  imagesAvailableAt DateTime?
+  pacsSeriesCount   Int?
+  pacsInstanceCount Int?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @default(now()) @updatedAt
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
@@ -2067,4 +2072,128 @@ model PatientDevice {
 
   @@index([admissionId])
   @@map("patient_devices")
+}
+
+// ---------------------------------------------------------------------------
+// Integrations (Phase 8)
+// ---------------------------------------------------------------------------
+
+/// Outbox: every call to an outside system (ABDM gateway, PACS) is a row here, sent by a
+/// background worker with retries and exponential backoff. Rows are never deleted.
+model IntegrationMessage {
+  id             String    @id @default(uuid())
+  /// ABDM | PACS
+  target         String
+  /// e.g. ABDM_LINK_TOKEN, ABDM_LINK_CARE_CONTEXT, ABDM_SHARE_ACK, PACS_STUDY_LOOKUP
+  kind           String
+  /// Prevents the same thing being queued twice (e.g. one lookup per imaging order).
+  dedupeKey      String?   @unique
+  payload        Json
+  /// PENDING, IN_PROGRESS, AWAITING_CALLBACK, SUCCEEDED, FAILED (will retry), DEAD (gave up), CANCELLED
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(8)
+  nextAttemptAt  DateTime  @default(now())
+  lockedAt       DateTime?
+  lastError      String?
+  lastHttpStatus Int?
+  /// Request id sent to the partner; its asynchronous callback is matched on this.
+  correlationId  String?   @unique
+  result         Json?
+  patientId      String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  completedAt    DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([target, createdAt])
+  @@index([patientId])
+  @@map("integration_messages")
+}
+
+/// An ABHA OTP verification started at the desk (the ABDM transaction id is short-lived).
+model AbhaVerification {
+  id         String   @id @default(uuid())
+  patientId  String
+  /// abha-number
+  loginHint  String
+  /// abdm (mobile OTP) | aadhaar (Aadhaar OTP)
+  otpSystem  String
+  maskedId   String
+  txnId      String
+  /// OTP_SENT, VERIFIED, LINKED, FAILED, EXPIRED
+  status     String   @default("OTP_SENT")
+  attempts   Int      @default(0)
+  profile    Json?
+  mismatches String[] @default([])
+  userId     String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([patientId])
+  @@map("abha_verifications")
+}
+
+/// Link token issued by ABDM for a patient's ABHA address (needed to link care contexts).
+model AbdmLinkToken {
+  abhaAddress String   @id
+  token       String
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("abdm_link_tokens")
+}
+
+/// A visit, stay or report made discoverable to the patient's ABHA (HIP care context).
+model AbdmCareContext {
+  id              String    @id @default(uuid())
+  patientId       String
+  abhaAddress     String
+  /// Our reference: encounter, admission, lab order or imaging order id
+  referenceNumber String    @unique
+  display         String
+  /// OPConsultation, Prescription, DiagnosticReport, DischargeSummary
+  hiType          String
+  /// PENDING, LINKED, FAILED
+  status          String    @default("PENDING")
+  linkedAt        DateTime?
+  lastError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
+
+  @@index([patientId])
+  @@map("abdm_care_contexts")
+}
+
+/// ABDM Scan & Share: the patient scans the hospital's QR and shares their ABHA profile;
+/// the desk sees it in a queue with a token number.
+model AbdmShareRequest {
+  id          String    @id @default(uuid())
+  requestId   String    @unique
+  counterCode String?
+  abhaNumber  String?
+  abhaAddress String
+  name        String
+  gender      String
+  yearOfBirth Int?
+  dateOfBirth String?
+  mobile      String?
+  address     String?
+  tokenNumber Int
+  tokenDate   String
+  /// NEW, REGISTERED, DISMISSED
+  status      String    @default("NEW")
+  patientId   String?
+  handledById String?
+  handledAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([tokenDate, tokenNumber])
+  @@index([status, createdAt])
+  @@map("abdm_share_requests")
 }

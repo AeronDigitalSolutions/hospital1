@@ -4,6 +4,9 @@ import { ConflictError, NotFoundError, ValidationError } from '../../middleware/
 import { auditService } from '../../services/audit.service.js';
 import { notify } from '../notifications/notifications.service.js';
 import { IMAGING_CATEGORIES } from '../lab/lab.service.js';
+import { queueStudyLookup, refreshImages, viewerUrl, pacsEnabled } from '../integrations/pacs/dicomweb.js';
+import { careContextReady } from '../integrations/abdm/abdm.service.js';
+import { IntegrationError } from '../integrations/http.js';
 
 const MODALITY: Record<string, string> = {
   RADIOLOGY_XRAY: 'XRAY',
@@ -39,6 +42,15 @@ export function toRadiologyDto(r: Row, options: { patientView?: boolean } = {}) 
     findings: options.patientView && !reported ? null : r.findings,
     impression: options.patientView && !reported ? null : r.impression,
     reportedAt: r.reportedAt?.toISOString() ?? null,
+    images: options.patientView
+      ? undefined
+      : {
+          studyUid: r.dicomStudyUid,
+          availableAt: r.imagesAvailableAt?.toISOString() ?? null,
+          seriesCount: r.pacsSeriesCount,
+          instanceCount: r.pacsInstanceCount,
+          viewerUrl: viewerUrl(r.dicomStudyUid),
+        },
     createdAt: r.createdAt.toISOString(),
     patient: { id: p.id, uhid: p.uhid, name: [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' '), gender: p.gender, dateOfBirth: p.dateOfBirth.toISOString().slice(0, 10) },
   };
@@ -134,6 +146,7 @@ export class RadiologyService {
     const accession = r.accessionNumber || `ACC${r.orderNumber.replace(/\D/g, '')}`;
     await this.move(r.id, ['ORDERED', 'SCHEDULED'], { status: 'IN_PROGRESS', performedAt: new Date(), accessionNumber: accession });
     await auditService.logEvent({ actor: actor(auth), action: 'RADIOLOGY_STARTED', resource: 'RadiologyOrder', resourceId: r.id, requestId: auth?.requestId || 'req_unknown', metadata: { accession } });
+    await queueStudyLookup(r.id, r.patientId, auth?.userId);
     return toRadiologyDto(await this.get(r.id));
   }
 
@@ -150,6 +163,22 @@ export class RadiologyService {
       { patientId: r.patientId },
       { kind: 'RADIOLOGY_REPORT_READY', title: 'Your imaging report is ready', body: 'Open the app to view your report.', data: { radiologyOrderId: r.id } }
     );
+    await careContextReady('imaging', r.id, r.patientId, `${r.procedureName} report ${r.orderNumber}`, auth?.userId);
+    return toRadiologyDto(await this.get(r.id));
+  }
+
+  /** Asks the PACS now (the button on the study), instead of waiting for the background lookup. */
+  async findImages(id: string, auth?: AuthContext) {
+    if (!pacsEnabled()) throw new ConflictError('No PACS is connected');
+    const r = await this.get(id);
+    if (!r.accessionNumber) throw new ConflictError('Start the study first; the accession number is issued then');
+    try {
+      const out = await refreshImages(r.id);
+      await auditService.logEvent({ actor: actor(auth), action: 'PACS_LOOKUP', resource: 'RadiologyOrder', resourceId: r.id, requestId: auth?.requestId || 'req_unknown', metadata: { found: out.found } });
+    } catch (e) {
+      if (e instanceof IntegrationError) throw e.retryable ? new ConflictError('The PACS could not be reached; try again shortly') : new ConflictError(e.message);
+      throw e;
+    }
     return toRadiologyDto(await this.get(r.id));
   }
 

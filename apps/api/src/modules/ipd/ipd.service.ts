@@ -8,6 +8,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { billingService, statusFor, toInvoiceDto, type Charge } from '../billing/billing.service.js';
 import { dosesPerDay } from '../pharmacy/pharmacy.service.js';
 import { addDays, localDate, localDateTimeToInstant } from '../../lib/facility-time.js';
+import { careContextReady } from '../integrations/abdm/abdm.service.js';
 
 const ACTIVE = ['ADMITTED', 'DISCHARGE_INITIATED'];
 const HOUR = 3600 * 1000;
@@ -769,6 +770,7 @@ export class IpdService {
       await tx.dischargeSummary.update({ where: { encounterId: a.encounterId }, data: { status: 'FINAL', dischargeDate: now, authorizedAt: now } });
     });
     await auditService.logEvent({ actor: actor(auth), action: 'PATIENT_DISCHARGED', resource: 'Admission', resourceId: a.id, requestId: reqId(auth), metadata: { dischargeType: a.dischargeType, creditApproved: Boolean(a.creditApprovedById) } });
+    await careContextReady('discharge', a.id, a.patientId, `Discharge summary ${a.admissionNumber}`, auth?.userId);
     await notify({ patientId: a.patientId }, { kind: 'DISCHARGED', title: 'Discharge summary ready', body: 'Your discharge summary and medicines are in the app.', data: { admissionId: a.id } });
     return this.get(a.id);
   }

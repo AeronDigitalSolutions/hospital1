@@ -143,6 +143,33 @@ const envSchema = z
       .transform((v) => v === 'true')
       .default('false'),
 
+    // Integrations ------------------------------------------------------------
+    /** Background sender for the integration outbox (ABDM, PACS). Off in tests, which drive it directly. */
+    INTEGRATION_WORKER: z
+      .string()
+      .transform((v) => v === 'true')
+      .default('true'),
+    /** ABDM (Ayushman Bharat Digital Mission). 'off' hides ABHA features; 'sandbox' uses the ABDM sandbox. */
+    ABDM_MODE: z.enum(['off', 'sandbox', 'production']).default('off'),
+    /** Health Information Exchange gateway base, e.g. https://dev.abdm.gov.in/api/hiecm (sandbox). */
+    ABDM_GATEWAY_URL: z.string().url().default('https://dev.abdm.gov.in/api/hiecm'),
+    /** ABHA (health ID) service base, e.g. https://abhasbx.abdm.gov.in/abha/api (sandbox). */
+    ABDM_ABHA_URL: z.string().url().default('https://abhasbx.abdm.gov.in/abha/api'),
+    ABDM_CLIENT_ID: z.string().optional(),
+    ABDM_CLIENT_SECRET: z.string().optional(),
+    /** This hospital's facility (HIP) id from the Health Facility Registry. */
+    ABDM_HIP_ID: z.string().optional(),
+    ABDM_HIP_NAME: z.string().optional(),
+    /** Consent manager id: 'sbx' in the sandbox, 'abdm' in production. */
+    ABDM_CM_ID: z.string().default('sbx'),
+    /** PACS image archive. 'dicomweb' looks studies up by accession number (QIDO-RS). */
+    PACS_MODE: z.enum(['off', 'dicomweb']).default('off'),
+    PACS_DICOMWEB_URL: z.string().url().optional(),
+    PACS_USERNAME: z.string().optional(),
+    PACS_PASSWORD: z.string().optional(),
+    /** Viewer link with {studyUid} placeholder, e.g. https://pacs.example.org/ohif/viewer?StudyInstanceUIDs={studyUid} */
+    PACS_VIEWER_URL: z.string().optional(),
+
     // Storage
     STORAGE_DRIVER: z.enum(['local', 's3', 'minio']).default('local'),
     STORAGE_LOCAL_PATH: z.string().default('./storage'),
@@ -155,6 +182,15 @@ const envSchema = z
       .default('true'),
   })
   .superRefine((cfg, ctx) => {
+    if (cfg.ABDM_MODE !== 'off' && (!cfg.ABDM_CLIENT_ID || !cfg.ABDM_CLIENT_SECRET || !cfg.ABDM_HIP_ID)) {
+      ctx.addIssue({ code: 'custom', path: ['ABDM_CLIENT_ID'], message: 'ABDM_CLIENT_ID, ABDM_CLIENT_SECRET and ABDM_HIP_ID are required when ABDM_MODE is not off' });
+    }
+    if (cfg.PACS_MODE === 'dicomweb' && !cfg.PACS_DICOMWEB_URL) {
+      ctx.addIssue({ code: 'custom', path: ['PACS_DICOMWEB_URL'], message: 'PACS_DICOMWEB_URL is required for PACS_MODE=dicomweb' });
+    }
+    if (cfg.PACS_VIEWER_URL && !cfg.PACS_VIEWER_URL.includes('{studyUid}')) {
+      ctx.addIssue({ code: 'custom', path: ['PACS_VIEWER_URL'], message: 'PACS_VIEWER_URL must contain {studyUid}' });
+    }
     if (cfg.JWT_ACCESS_SECRET === cfg.JWT_REFRESH_SECRET) {
       ctx.addIssue({ code: 'custom', path: ['JWT_REFRESH_SECRET'], message: 'must differ from JWT_ACCESS_SECRET' });
     }
@@ -170,6 +206,12 @@ const envSchema = z
       }
       if (cfg.PAYMENT_PROVIDER === 'razorpay' && (!cfg.RAZORPAY_KEY_ID || !cfg.RAZORPAY_KEY_SECRET || !cfg.RAZORPAY_WEBHOOK_SECRET || !cfg.PUBLIC_BASE_URL)) {
         ctx.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID'], message: 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET and PUBLIC_BASE_URL are required for PAYMENT_PROVIDER=razorpay' });
+      }
+      if (cfg.ABDM_MODE === 'sandbox') {
+        ctx.addIssue({ code: 'custom', path: ['ABDM_MODE'], message: "the ABDM sandbox must not be used with real patients; set ABDM_MODE=production (after ABDM certification) or off" });
+      }
+      if (cfg.ABDM_MODE === 'production' && /dev\.abdm|abhasbx|sbx/.test(cfg.ABDM_GATEWAY_URL + cfg.ABDM_ABHA_URL)) {
+        ctx.addIssue({ code: 'custom', path: ['ABDM_GATEWAY_URL'], message: 'ABDM_MODE=production needs the production gateway and ABHA URLs' });
       }
       if (cfg.APP_REVIEW_PHONE && !cfg.APP_REVIEW_OTP) {
         ctx.addIssue({ code: 'custom', path: ['APP_REVIEW_OTP'], message: 'APP_REVIEW_OTP is required when APP_REVIEW_PHONE is set' });

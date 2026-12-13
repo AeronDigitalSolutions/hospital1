@@ -4,6 +4,7 @@ import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../middleware/errors.js';
 import { auditService } from '../../services/audit.service.js';
 import { notify } from '../notifications/notifications.service.js';
+import { careContextReady } from '../integrations/abdm/abdm.service.js';
 
 export const LAB_CATEGORIES = ['PATHOLOGY', 'BIOCHEMISTRY', 'MICROBIOLOGY', 'HEMATOLOGY'];
 export const IMAGING_CATEGORIES = ['RADIOLOGY_XRAY', 'RADIOLOGY_CT', 'RADIOLOGY_MRI', 'ULTRASOUND', 'ECG', 'OTHER'];
@@ -311,6 +312,7 @@ export class LabService {
         { patientId: order.patientId },
         { kind: 'LAB_REPORT_READY', title: 'Your lab report is ready', body: 'Open the app to view your report.', data: { labOrderId: order.id } }
       );
+      await careContextReady('lab', order.id, order.patientId, `Lab report ${order.orderNumber}`, auth?.userId);
     }
     return toLabOrderDto(await this.get(order.id));
   }
@@ -326,6 +328,7 @@ export class LabService {
       await prisma.labOrder.update({ where: { id: order.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason } });
     } else if (remaining.every((i) => i.status === 'VERIFIED') && order.status !== 'COMPLETED') {
       await prisma.labOrder.update({ where: { id: order.id }, data: { status: 'COMPLETED', completedAt: new Date() } });
+      await careContextReady('lab', order.id, order.patientId, `Lab report ${order.orderNumber}`, auth?.userId);
     }
     await auditService.logEvent({
       actor: actor(auth),
