@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, clearSession, hasStoredSession, lastRefreshWasOffline, refreshSession, saveSession, setSignedOutHandler } from './api';
 import { readCache } from './cache';
+import { loadHospital } from './hospital';
 import { resetOutbox, startOutbox } from './outbox';
 import type { LoginResult, Profile } from './types';
 import { registerForPush, unregisterPush } from './push';
@@ -34,6 +35,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     (async () => {
       try {
+        await loadHospital();
         if (await hasStoredSession()) {
           if (await refreshSession()) {
             await reloadProfile().catch(async () => setProfile((await readCache<Profile>(PROFILE_KEY))?.data ?? null));

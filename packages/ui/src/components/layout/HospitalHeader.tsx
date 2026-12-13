@@ -25,6 +25,8 @@ export interface HospitalHeaderProps {
   isSidebarOpen?: boolean;
   onPatientSearch?: (query: string) => void;
   onSignOut?: () => void;
+  /** Shown in place of the facility code: lets staff who work at several hospitals switch. */
+  hospitalSwitcher?: React.ReactNode;
   className?: string;
 }
 
@@ -43,6 +45,7 @@ export const HospitalHeader: React.FC<HospitalHeaderProps> = ({
   onSignOut,
   isSidebarOpen = true,
   onPatientSearch,
+  hospitalSwitcher,
   className = '',
 }) => {
   return (
@@ -67,9 +70,11 @@ export const HospitalHeader: React.FC<HospitalHeaderProps> = ({
         <div className="hidden sm:block">
           <div className="flex items-center space-x-2">
             <span className="font-bold text-slate-900 text-sm tracking-tight">{hospitalName}</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200">
-              {facilityCode}
-            </span>
+            {hospitalSwitcher ?? (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200">
+                {facilityCode}
+              </span>
+            )}
           </div>
           <div className="flex items-center space-x-2 text-xs text-slate-500">
             <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>

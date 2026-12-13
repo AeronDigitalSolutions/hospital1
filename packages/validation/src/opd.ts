@@ -138,6 +138,8 @@ export const patientSelfRegisterSchema = z.object({
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']),
   dateOfBirth: date,
   email: z.string().trim().email().max(200).optional().nullable(),
+  /** Optional: the hospital to register at (id or code). Defaults to the platform's home hospital. */
+  hospitalId: z.string().trim().min(1).max(64).optional(),
   consentToDataProcessing: z.literal(true, {
     errorMap: () => ({ message: 'Consent is required to create a health record' }),
   }),

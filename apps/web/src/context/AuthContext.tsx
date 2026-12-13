@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { UserStatus } from '@chikitsaalye/types';
+import type { UserStatus, HospitalSummary } from '@chikitsaalye/types';
 import { hasPermission as checkPermission, hasAnyRole } from '@chikitsaalye/auth/permissions';
 
 export interface AuthUser {
@@ -15,7 +15,11 @@ export interface AuthUser {
   department?: string | null;
   patientId?: string | null;
   organizationId?: string;
+  /** The hospital this session works in. */
+  hospitalId?: string;
 }
+
+export type { HospitalSummary };
 
 export interface AuthContextType {
   user: AuthUser | null;
@@ -23,7 +27,12 @@ export interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   /** Throws an Error with the server's message when sign-in fails. */
-  login: (usernameOrEmail: string, password: string) => Promise<AuthUser>;
+  login: (usernameOrEmail: string, password: string, hospitalId?: string) => Promise<{ user: AuthUser; hospitals: HospitalSummary[] }>;
+  /** The hospital the session works in, and every hospital the account may work in. */
+  hospital: HospitalSummary | null;
+  hospitals: HospitalSummary[];
+  /** Moves this session to another of the user's hospitals. */
+  switchHospital: (hospitalId: string) => Promise<void>;
   logout: () => Promise<void>;
   hasPermission: (permission: string) => boolean;
   hasRole: (role: string) => boolean;
@@ -71,6 +80,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [hospitals, setHospitals] = useState<HospitalSummary[]>([]);
+  const [hospitalId, setHospitalId] = useState<string | null>(null);
   const accessTokenRef = useRef<string | null>(null);
   const refreshInFlight = useRef<Promise<boolean> | null>(null);
 
@@ -78,6 +89,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     accessTokenRef.current = null;
     writeRefresh(null);
     setUser(null);
+    setHospitals([]);
+    setHospitalId(null);
   }, []);
 
   /** Exchanges the stored refresh token for new tokens. Concurrent callers share one request. */
@@ -134,6 +147,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return json?.data?.user ?? null;
   }, [apiFetch]);
 
+  const loadHospitals = useCallback(async () => {
+    const res = await apiFetch('/api/v1/auth/hospitals');
+    if (!res.ok) return;
+    const json = await res.json().catch(() => null);
+    if (json?.data) {
+      setHospitals(json.data.hospitals ?? []);
+      setHospitalId(json.data.current ?? null);
+    }
+  }, [apiFetch]);
+
   // Restore the session on page load.
   useEffect(() => {
     let cancelled = false;
@@ -141,6 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         if (readRefresh() && (await refresh())) {
           const me = await loadMe();
+          if (me) await loadHospitals();
           if (!cancelled) setUser(me);
         } else {
           writeRefresh(null);
@@ -152,14 +176,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, [refresh, loadMe]);
+  }, [refresh, loadMe, loadHospitals]);
 
   const login = useCallback(
-    async (usernameOrEmail: string, password: string): Promise<AuthUser> => {
+    async (usernameOrEmail: string, password: string, chosenHospitalId?: string) => {
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ usernameOrEmail, password }),
+        body: JSON.stringify({ usernameOrEmail, password, ...(chosenHospitalId ? { hospitalId: chosenHospitalId } : {}) }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -168,10 +192,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       accessTokenRef.current = json.data.tokens.accessToken;
       writeRefresh(json.data.tokens.refreshToken);
       const me = (await loadMe()) || json.data.user;
+      const list: HospitalSummary[] = json.data.hospitals ?? [];
+      setHospitals(list);
+      setHospitalId(json.data.hospital?.id ?? null);
       setUser(me);
-      return me;
+      return { user: me as AuthUser, hospitals: list };
     },
     [loadMe]
+  );
+
+  const switchHospital = useCallback(
+    async (id: string) => {
+      const res = await apiFetch('/api/v1/auth/switch-hospital', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hospitalId: id }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.error?.message || 'Could not switch hospital');
+      setHospitalId(json.data.hospital.id);
+      const me = await loadMe();
+      if (me) setUser(me);
+    },
+    [apiFetch, loadMe]
   );
 
   const logout = useCallback(async () => {
@@ -202,6 +245,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthenticated: Boolean(user),
         login,
         logout,
+        hospital: hospitals.find((h) => h.id === hospitalId) ?? null,
+        hospitals,
+        switchHospital,
         hasPermission,
         hasRole,
         apiFetch,

@@ -4,6 +4,7 @@ import type { AuthContext } from '@chikitsaalye/types';
 import { UnauthorizedError, ForbiddenError } from './errors.js';
 import { authService } from '../modules/auth/auth.service.js';
 import { auditService } from '../services/audit.service.js';
+import { prisma, runWithHospital } from '@chikitsaalye/database';
 
 declare global {
   namespace Express {
@@ -63,6 +64,24 @@ export function authenticate(optional = false) {
         return next(new ForbiddenError(`Forbidden: User account is ${user.status.toLowerCase()}`));
       }
 
+      // The hospital this request works in. Staff: the session's hospital (chosen at sign-in).
+      // Patient app: the hospital named in X-Hospital-Id, resolved to the Person's own registration there.
+      let hospitalId = resolved.hospitalId;
+      let patientId = user.patientId || null;
+      const isPatientOnly = user.roles.includes('PATIENT') && user.roles.length === 1;
+      const wanted = req.header('x-hospital-id')?.trim();
+      if (isPatientOnly && wanted && wanted !== hospitalId) {
+        const reg = user.personId
+          ? await prisma.patient.findFirst({
+              where: { personId: user.personId, hospitalId: wanted, deletedAt: null },
+              select: { id: true, hospitalId: true },
+            })
+          : null;
+        if (!reg) return next(new ForbiddenError('You are not registered at that hospital'));
+        hospitalId = reg.hospitalId;
+        patientId = reg.id;
+      }
+
       req.auth = {
         userId: user.id,
         username: user.username,
@@ -72,11 +91,15 @@ export function authenticate(optional = false) {
         status: user.status,
         department: user.department || null,
         organizationId: user.organizationId,
-        patientId: user.patientId || null,
+        hospitalId,
+        patientId,
+        personId: user.personId || null,
         sessionId: resolved.sessionId,
         requestId: req.requestId || 'req_unknown',
       };
-      return next();
+      res.setHeader('X-Hospital-Id', hospitalId);
+      // Everything downstream of here (handlers, services, the database) is scoped to this hospital.
+      return runWithHospital(hospitalId, () => next());
     } catch (err) {
       return next(err);
     }

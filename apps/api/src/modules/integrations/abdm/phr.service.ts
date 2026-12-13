@@ -12,6 +12,7 @@
  *   P4  health lockers
  */
 import { randomUUID } from 'node:crypto';
+import { abdmIds } from '../../../services/hospital-settings.js';
 import { prisma, Prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../../../middleware/errors.js';
@@ -1101,7 +1102,7 @@ export async function setAutoApprovalActive(xToken: string | undefined, patientI
 // P4 — health lockers
 // ---------------------------------------------------------------------------
 
-export const lockerId = () => env.ABDM_LOCKER_ID || hiuId();
+export const lockerId = () => abdmIds().lockerId;
 
 export async function availableLockers() {
   const { body } = await relay(() => gatewayUserCall<RawProvider[]>('/gateway/v3/health-lockers', null, { method: 'GET' }));
@@ -1188,7 +1189,7 @@ registerHandler('ABDM_SUBSCRIPTION_INIT', async (payload: { subscriptionRowId: s
       subscription: {
         purpose: { text: PURPOSES.PATRQT, code: 'PATRQT', refUri: 'https://www.abdm.gov.in' },
         patient: { id: s.abhaAddress },
-        hiu: { id: hiuId(), name: env.ABDM_HIP_NAME ?? hiuId(), type: src.locker ? 'HEALTH_LOCKER' : 'HIU' },
+        hiu: { id: hiuId(), name: abdmIds().hipName || hiuId(), type: src.locker ? 'HEALTH_LOCKER' : 'HIU' },
         ...(src.hips?.length ? { hips: src.hips.map((h) => ({ id: h })) } : {}),
         categories: s.categories,
         period: { from: iso(s.dateFrom), to: iso(s.dateTo) },
@@ -1277,7 +1278,7 @@ export async function onSubscriptionEvent(
   }
   if (careContexts.length || e.category === 'LINK' || e.category === 'DATA') {
     await createPatientConsentRequest(
-      { patientId: s.patientId, abhaAddress: s.abhaAddress, source: 'SUBSCRIPTION', hiTypes, from: iso(s.dateFrom), to: iso(new Date()), hipId, careContexts, requesterName: env.ABDM_HIP_NAME ?? 'Health locker' },
+      { patientId: s.patientId, abhaAddress: s.abhaAddress, source: 'SUBSCRIPTION', hiTypes, from: iso(s.dateFrom), to: iso(new Date()), hipId, careContexts, requesterName: abdmIds().hipName || 'Health locker' },
       `abdm-subcr:${e.id}`
     );
   }

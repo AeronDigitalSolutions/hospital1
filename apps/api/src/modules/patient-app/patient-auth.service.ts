@@ -1,9 +1,9 @@
 import crypto from 'crypto';
-import { prisma } from '@chikitsaalye/database';
+import { prisma, runWithHospital, runAsSystem, getDefaultHospitalId } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { hashPasswordSync, signPhoneVerifiedToken, verifyPhoneVerifiedToken, SYSTEM_ROLES } from '@chikitsaalye/auth';
-import type { LoginResult } from '@chikitsaalye/types';
-import { ConflictError, ForbiddenError, TooManyRequestsError, UnauthorizedError, ValidationError } from '../../middleware/errors.js';
+import type { LoginResult, AuthContext, HospitalSummary } from '@chikitsaalye/types';
+import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError, UnauthorizedError, ValidationError } from '../../middleware/errors.js';
 import { auditService } from '../../services/audit.service.js';
 import { smsProvider } from '../../services/sms/sms.service.js';
 import { authService } from '../auth/auth.service.js';
@@ -164,12 +164,17 @@ export class PatientAuthService {
 
   private async createPatientAccount(phone: string, patientId: string, fullName: string, email: string | null | undefined) {
     const role = await prisma.role.findUniqueOrThrow({ where: { code: SYSTEM_ROLES.PATIENT } });
-    const existing = await prisma.user.findFirst({ where: { patientId } });
+    const record = await runAsSystem(() => prisma.patient.findUniqueOrThrow({ where: { id: patientId }, select: { hospitalId: true, personId: true } }));
+    const existing = await prisma.user.findFirst({
+      where: { OR: [{ patientId }, ...(record.personId ? [{ personId: record.personId }] : [])] },
+    });
     if (existing) throw new ConflictError('This health record is already linked to an app account. Please contact the hospital.');
     const digits = phone.replace(/\D/g, '');
     return prisma.user.create({
       data: {
-        organizationId: env.HOSPITAL_CODE,
+        // The account belongs to the Person; its home hospital is where the first registration is.
+        organizationId: record.hospitalId,
+        personId: record.personId,
         username: `pt_${digits}`,
         // Patients sign in by OTP only; a random unusable password hash blocks password login.
         email: (email || `${digits}@patients.chikitsaalye.invalid`).toLowerCase(),
@@ -212,7 +217,7 @@ export class PatientAuthService {
   /** Creates a new hospital health record (UHID) and an app account for it. */
   async register(
     token: string,
-    input: { firstName: string; lastName: string; gender: 'MALE' | 'FEMALE' | 'OTHER'; dateOfBirth: string; email?: string | null },
+    input: { firstName: string; lastName: string; gender: 'MALE' | 'FEMALE' | 'OTHER'; dateOfBirth: string; email?: string | null; hospitalId?: string },
     ctx: Ctx
   ): Promise<LoginResult> {
     if (!env.PATIENT_SELF_REGISTRATION) {
@@ -251,7 +256,8 @@ export class PatientAuthService {
           },
         ],
     });
-    const patient = await patientsService.createPatient(record, undefined);
+    const hospitalId = await this.activeHospitalId(input.hospitalId ?? getDefaultHospitalId());
+    const patient = await runWithHospital(hospitalId, () => patientsService.createPatient(record, undefined));
     const user = await this.createPatientAccount(phone, patient.id, `${input.firstName} ${input.lastName}`, input.email);
     await auditService.logEvent({
       actor: { id: user.id, type: 'PATIENT', ipAddress: ctx.ipAddress, userAgent: ctx.userAgent },
@@ -262,6 +268,98 @@ export class PatientAuthService {
       metadata: { uhid: patient.uhid },
     });
     return authService.issueSession(user.id, ctx);
+  }
+
+  private async activeHospitalId(idOrCode: string): Promise<string> {
+    const h = await prisma.hospitalOrganization.findFirst({ where: { OR: [{ id: idOrCode }, { code: idOrCode }], isActive: true }, select: { id: true } });
+    if (!h) throw new NotFoundError('Hospital not found');
+    return h.id;
+  }
+
+  /**
+   * "My hospitals": every hospital on the platform, with this person's registration (UHID) where
+   * they have one. The app sends X-Hospital-Id to work in any hospital they are registered at.
+   * Reads across hospitals on purpose (runAsSystem), but only the caller's own registrations.
+   */
+  async myHospitals(auth: AuthContext): Promise<{
+    current: string;
+    hospitals: Array<HospitalSummary & { registered: boolean; patientId: string | null; uhid: string | null; selfRegistrationAllowed: boolean }>;
+  }> {
+    const regs = await runAsSystem(() =>
+      prisma.patient.findMany({
+        where: auth.personId ? { personId: auth.personId, deletedAt: null } : { id: auth.patientId ?? '__none__' },
+        select: { id: true, uhid: true, hospitalId: true },
+      })
+    );
+    const hospitals = await prisma.hospitalOrganization.findMany({
+      where: { OR: [{ isActive: true }, { id: { in: regs.map((r) => r.hospitalId) } }] },
+      select: { id: true, code: true, name: true, shortName: true, city: true, logoUrl: true },
+      orderBy: { name: 'asc' },
+    });
+    const home = (await prisma.user.findUnique({ where: { id: auth.userId }, select: { organizationId: true } }))?.organizationId;
+    return {
+      current: auth.hospitalId,
+      hospitals: hospitals
+        .map((h) => {
+          const reg = regs.find((r) => r.hospitalId === h.id);
+          return { ...h, isDefault: h.id === home, registered: Boolean(reg), patientId: reg?.id ?? null, uhid: reg?.uhid ?? null, selfRegistrationAllowed: env.PATIENT_SELF_REGISTRATION };
+        })
+        .sort((a, b) => Number(b.registered) - Number(a.registered) || a.name.localeCompare(b.name)),
+    };
+  }
+
+  /**
+   * Registers the signed-in person at another hospital, from the details already on their Person
+   * record. Returns the existing registration when there is one.
+   */
+  async registerAtHospital(auth: AuthContext, hospitalIdOrCode: string, ctx: Ctx): Promise<{ hospitalId: string; patientId: string; uhid: string; created: boolean }> {
+    if (!auth.personId) throw new ForbiddenError('This account is not linked to a person record. Please contact the hospital.');
+    const hospitalId = await this.activeHospitalId(hospitalIdOrCode);
+    const existing = await runAsSystem(() => prisma.patient.findFirst({ where: { personId: auth.personId!, hospitalId, deletedAt: null }, select: { id: true, uhid: true } }));
+    if (existing) return { hospitalId, patientId: existing.id, uhid: existing.uhid, created: false };
+    if (!env.PATIENT_SELF_REGISTRATION) throw new ForbiddenError('New registrations are done at the hospital registration desk.');
+
+    const person = await prisma.person.findUniqueOrThrow({ where: { id: auth.personId } });
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: auth.userId }, select: { phone: true } });
+    const phone = user.phone ?? (person.mobile ? `+91${person.mobile}` : null);
+    const record = createPatientSchema.parse({
+      firstName: person.firstName,
+      middleName: person.middleName ?? undefined,
+      lastName: person.lastName,
+      gender: person.gender,
+      dateOfBirth: person.dateOfBirth.toISOString().slice(0, 10),
+      isEstimatedDob: false,
+      bloodGroup: 'UNKNOWN',
+      nationality: 'Indian',
+      identifiers: person.abhaNumber ? [{ type: 'ABHA_NUMBER', value: person.abhaNumber, isPrimary: false }] : [],
+      contacts: phone ? [{ type: 'PHONE', value: phone, isPrimary: true }] : [],
+      addresses: [],
+      emergencyContacts: [],
+      insurances: [],
+      allergies: [],
+      conditions: [],
+      medications: [],
+      consents: [
+        { consentType: 'GENERAL_TREATMENT', status: 'GRANTED', notes: 'Consent to create and process a health record, given in the patient app' },
+      ],
+    });
+    const patient = await runWithHospital(hospitalId, async () => {
+      const p = await patientsService.createPatient(record, undefined);
+      // Always this person's registration, whatever the matching rules would have picked.
+      await prisma.patient.update({ where: { id: p.id }, data: { personId: auth.personId } });
+      return p;
+    });
+    await runWithHospital(hospitalId, () =>
+      auditService.logEvent({
+        actor: { id: auth.userId, type: 'PATIENT', ipAddress: ctx.ipAddress, userAgent: ctx.userAgent },
+        action: 'PATIENT_REGISTERED_AT_HOSPITAL',
+        resource: 'Patient',
+        resourceId: patient.id,
+        requestId: ctx.requestId || 'req_unknown',
+        metadata: { uhid: patient.uhid, hospitalId },
+      })
+    );
+    return { hospitalId, patientId: patient.id, uhid: patient.uhid, created: true };
   }
 
   /**

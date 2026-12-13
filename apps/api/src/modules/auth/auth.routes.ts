@@ -5,6 +5,8 @@ import {
   getCurrentUser,
   refreshToken,
   changePassword,
+  listHospitals,
+  switchHospital,
 } from './auth.controller.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
@@ -35,4 +37,7 @@ authRouter.post('/refresh', refreshLimiter, validateBody(refreshTokenSchema), re
 // Protected Authentication Endpoints
 authRouter.get('/me', authenticate(), getCurrentUser);
 authRouter.post('/logout', authenticate(), logout);
+// Hospitals this account works in, and moving the current session to another one.
+authRouter.get('/hospitals', authenticate(), listHospitals);
+authRouter.post('/switch-hospital', authenticate(), switchHospital);
 authRouter.post('/change-password', authenticate(), validateBody(changePasswordSchema), changePassword);

@@ -1,12 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { sendSuccess } from '../../middleware/response-envelope.js';
-import { UnauthorizedError } from '../../middleware/errors.js';
+import { UnauthorizedError, ValidationError } from '../../middleware/errors.js';
 import { authService } from './auth.service.js';
 
 export async function login(req: Request, res: Response, next: NextFunction) {
   try {
-    const { usernameOrEmail, password } = req.body;
+    const { usernameOrEmail, password, hospitalId } = req.body;
     const result = await authService.login(usernameOrEmail, password, {
+      hospitalId,
       ipAddress: req.ip,
       userAgent: req.get('user-agent'),
       requestId: req.requestId,
@@ -53,6 +54,7 @@ export async function getCurrentUser(req: Request, res: Response, next: NextFunc
         department: req.auth.department,
         patientId: req.auth.patientId,
         organizationId: req.auth.organizationId,
+        hospitalId: req.auth.hospitalId,
       },
     });
   } catch (err) {
@@ -89,6 +91,31 @@ export async function changePassword(req: Request, res: Response, next: NextFunc
     });
 
     return sendSuccess(req, res, { message: 'Password changed successfully. Please log in again.' });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function listHospitals(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.auth) throw new UnauthorizedError('Authentication required');
+    return sendSuccess(req, res, await authService.listHospitals(req.auth));
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function switchHospital(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.auth) throw new UnauthorizedError('Authentication required');
+    const hospitalId = String(req.body?.hospitalId ?? '').trim();
+    if (!hospitalId) throw new ValidationError('hospitalId is required');
+    const result = await authService.switchHospital(req.auth, hospitalId, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+      requestId: req.requestId,
+    });
+    return sendSuccess(req, res, result);
   } catch (err) {
     return next(err);
   }

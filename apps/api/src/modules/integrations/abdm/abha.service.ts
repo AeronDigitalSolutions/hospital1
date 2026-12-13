@@ -8,6 +8,7 @@
  * public key (needed to resend the OTP), which this server cannot read back.
  */
 import { createHash } from 'node:crypto';
+import { attachAbhaNumber } from '../../persons/persons.service.js';
 import { prisma, Prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import type { AuthContext } from '@chikitsaalye/types';
@@ -213,7 +214,7 @@ async function present(r: Row) {
     } catch {
       /* masked or missing */
     }
-    const idRow = num ? await prisma.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_NUMBER', value: num } }, include: { patient: true } }) : null;
+    const idRow = num ? await prisma.patientIdentifier.findFirst({ where: { type: 'ABHA_NUMBER', value: num }, include: { patient: true } }) : null;
     if (idRow && !idRow.patient.deletedAt) alreadyLinkedTo = { patientId: idRow.patientId, uhid: idRow.patient.uhid, name: [idRow.patient.firstName, idRow.patient.lastName].join(' ') };
   }
   const resendAt = r.otpSentAt.getTime() + RESEND_AFTER_MS;
@@ -539,12 +540,14 @@ export async function linkSession(auth: AuthContext, id: string, input: { patien
   await prisma.$transaction(async (tx) => {
     for (const [type, value] of [['ABHA_NUMBER', abhaNumber], ['ABHA_ADDRESS', prof.abhaAddress]] as const) {
       if (!value) continue;
-      const taken = await tx.patientIdentifier.findUnique({ where: { type_value: { type, value } } });
+      const taken = await tx.patientIdentifier.findFirst({ where: { type, value } });
       if (taken && taken.patientId !== p.id) throw new ConflictError('This ABHA is already linked to another patient record');
       const mine = p.identifiers.find((i) => i.type === type);
       if (mine && mine.value !== value) await tx.patientIdentifier.delete({ where: { id: mine.id } });
       if (!taken) await tx.patientIdentifier.create({ data: { patientId: p.id, type, value, issuingAuthority: 'ABDM', isPrimary: false } });
     }
+    // The verified ABHA number identifies the human: record it on the Person shared across hospitals.
+    await attachAbhaNumber(tx, p.id, abhaNumber, prof.abhaAddress);
     await tx.abhaSession.update({ where: { id: r.id }, data: { step: 'LINKED', patientId: p.id } });
   });
   await auditService.logEvent({ actor: actor(auth), action: 'ABHA_LINKED', resource: 'Patient', resourceId: p.id, requestId: requestId || 'abdm', metadata: { session: r.id, flow: r.flow, abha: `XX-XXXX-XXXX-${abhaNumber.slice(-4)}`, mismatchesConfirmed: mismatches, reason: input.reason ?? null } });

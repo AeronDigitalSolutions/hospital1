@@ -1,4 +1,5 @@
 import { env } from '@chikitsaalye/config';
+import { currentHospitalSettings } from '../hospital-settings.js';
 
 /**
  * SMS delivery for one-time passwords.
@@ -20,14 +21,15 @@ class ConsoleSmsProvider implements SmsProvider {
 }
 
 class Msg91SmsProvider implements SmsProvider {
+  constructor(private readonly authKey: string, private readonly templateId: string) {}
   async sendOtp(phone: string, code: string) {
     const url = new URL('https://control.msg91.com/api/v5/otp');
-    url.searchParams.set('template_id', env.MSG91_OTP_TEMPLATE_ID as string);
+    url.searchParams.set('template_id', this.templateId);
     url.searchParams.set('mobile', phone.replace(/^\+/, ''));
     url.searchParams.set('otp', code);
     const res = await fetch(url, {
       method: 'POST',
-      headers: { authkey: env.MSG91_AUTH_KEY as string, 'content-type': 'application/json' },
+      headers: { authkey: this.authKey, 'content-type': 'application/json' },
       body: '{}',
       signal: AbortSignal.timeout(10_000),
     });
@@ -39,4 +41,19 @@ class Msg91SmsProvider implements SmsProvider {
 }
 
 export const consoleSmsProvider = new ConsoleSmsProvider();
-export const smsProvider: SmsProvider = env.SMS_PROVIDER === 'msg91' ? new Msg91SmsProvider() : consoleSmsProvider;
+
+/**
+ * Sends with the current hospital's SMS account (Admin > Hospitals); sign-in codes, which come
+ * before any hospital is chosen, use the home hospital's. The home hospital falls back to MSG91_* env.
+ */
+export const smsProvider: SmsProvider = {
+  async sendOtp(phone: string, code: string) {
+    const { sms } = await currentHospitalSettings();
+    if (sms.provider === 'msg91') {
+      if (!sms.authKey || !sms.otpTemplateId) throw new Error('SMS is not set up for this hospital (MSG91 key or template missing)');
+      return new Msg91SmsProvider(sms.authKey, sms.otpTemplateId).sendOtp(phone, code);
+    }
+    if (env.NODE_ENV === 'production') throw new Error('SMS is not set up for this hospital');
+    return consoleSmsProvider.sendOtp(phone, code);
+  },
+};

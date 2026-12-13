@@ -131,6 +131,12 @@ const envSchema = z
     RAZORPAY_KEY_ID: z.string().optional(),
     RAZORPAY_KEY_SECRET: z.string().optional(),
     RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+    /**
+     * Key for secrets stored in the database (each hospital's payment and SMS keys), AES-256-GCM.
+     * 32 bytes as 64 hex characters or base64. Required in production once any hospital stores a secret.
+     * Generate: openssl rand -hex 32. Keep it out of the database backups' reach; losing it means re-entering the keys.
+     */
+    SETTINGS_ENCRYPTION_KEY: z.string().optional(),
     /** Public HTTPS address of this server, used for payment return URLs (e.g. https://hms.example.org). */
     PUBLIC_BASE_URL: z.string().url().optional(),
 

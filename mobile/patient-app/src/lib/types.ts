@@ -30,6 +30,24 @@ export interface Profile {
   phone?: string;
   abhaNumber: string | null;
   allergies: Array<{ allergen: string; severity: string }>;
+  /** The hospital this registration belongs to (older servers leave it out). */
+  hospital?: HospitalRef;
+}
+
+export interface HospitalRef {
+  id: string;
+  code: string;
+  name: string;
+  shortName?: string | null;
+  city?: string | null;
+  phone?: string | null;
+  logoUrl?: string | null;
+}
+
+/** "My hospitals": every hospital, with this person's registration where they have one. */
+export interface MyHospitals {
+  current: string;
+  hospitals: Array<HospitalRef & { isDefault?: boolean; registered: boolean; patientId: string | null; uhid: string | null; selfRegistrationAllowed: boolean }>;
 }
 
 export interface Department {

@@ -1,6 +1,7 @@
 import { secureStorage } from './storage';
 import { API_URL } from './config';
 import { clearCache, dropCache, readCache, writeCache } from './cache';
+import { chooseHospital, currentHospitalId } from './hospital';
 
 /**
  * API client for the patient app.
@@ -35,6 +36,7 @@ export async function clearSession() {
   await secureStorage.remove(REFRESH_KEY);
   // Saved copies of health data and queued actions belong to the person who signed out.
   await clearCache();
+  await chooseHospital(null);
 }
 
 /** Last refresh failed only because there was no network. */
@@ -101,6 +103,9 @@ async function send(path: string, init: ApiInit, etag: string | null) {
   if (json !== undefined) headers['Content-Type'] = 'application/json';
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (etag) headers['If-None-Match'] = etag;
+  // Which of the person's hospitals this request is for (see lib/hospital).
+  const hospital = currentHospitalId();
+  if (hospital) headers['X-Hospital-Id'] = hospital;
   const controller = new AbortController();
   const method = (rest.method ?? 'GET').toUpperCase();
   const timer = setTimeout(() => controller.abort(), timeoutMs ?? (method === 'GET' ? 25_000 : 40_000));

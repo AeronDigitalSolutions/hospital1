@@ -1,20 +1,23 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useAuth } from '../../../context/AuthContext';
-import { Hospital, Lock, User, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-react';
+import { useAuth, type AuthUser, type HospitalSummary } from '../../../context/AuthContext';
+import { Hospital, Lock, User, AlertCircle, ArrowRight, ShieldCheck, Building2, Check } from 'lucide-react';
 
 function LoginForm() {
   const router = useRouter();
-  const { login, user } = useAuth();
+  const { login, user, switchHospital } = useAuth();
+  // Staff who work at more than one hospital pick today's before entering.
+  const [choice, setChoice] = useState<{ user: AuthUser; hospitals: HospitalSummary[]; selected: string } | null>(null);
+  const signingIn = useRef(false);
   const searchParams = useSearchParams();
   const next = searchParams?.get('next');
   // Only allow same-site relative redirects after login (prevents open redirects).
   const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 
   useEffect(() => {
-    if (user) router.replace(safeNext || '/patients');
+    if (user && !signingIn.current) router.replace(safeNext || '/patients');
   }, [user, safeNext, router]);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -26,17 +29,42 @@ function LoginForm() {
     setError(null);
     setLoading(true);
 
+    signingIn.current = true;
     try {
-      const signedIn = await login(identifier, password);
-      const home =
-        signedIn.roles.length === 1 && signedIn.roles[0] === 'PATIENT' && signedIn.patientId
-          ? `/patients/${encodeURIComponent(signedIn.patientId)}`
-          : '/patients';
+      const { user: signedIn, hospitals } = await login(identifier, password);
       setPassword('');
-      router.replace(safeNext || home);
+      if (hospitals.length > 1) {
+        const selected = hospitals.find((h) => h.isDefault)?.id ?? hospitals[0].id;
+        setChoice({ user: signedIn, hospitals, selected });
+        return;
+      }
+      goHome(signedIn);
     } catch (err: any) {
+      signingIn.current = false;
       setError(err.message || 'Authentication failed. Please verify credentials.');
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const goHome = (signedIn: AuthUser) => {
+    const home =
+      signedIn.roles.length === 1 && signedIn.roles[0] === 'PATIENT' && signedIn.patientId
+        ? `/patients/${encodeURIComponent(signedIn.patientId)}`
+        : '/patients';
+    router.replace(safeNext || home);
+  };
+
+  const enterHospital = async () => {
+    if (!choice) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const current = choice.hospitals.find((h) => h.isDefault)?.id ?? choice.hospitals[0].id;
+      if (choice.selected !== current) await switchHospital(choice.selected);
+      goHome(choice.user);
+    } catch (err: any) {
+      setError(err.message || 'Could not open that hospital.');
       setLoading(false);
     }
   };
@@ -71,6 +99,54 @@ function LoginForm() {
             </div>
           )}
 
+          {choice ? (
+            <div className="space-y-3 text-xs">
+              <p className="font-semibold text-slate-700">You work at more than one hospital. Which one are you working at now?</p>
+              <div role="radiogroup" aria-label="Hospital" className="space-y-2">
+                {choice.hospitals.map((h) => {
+                  const on = h.id === choice.selected;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setChoice({ ...choice, selected: h.id })}
+                      className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors ${
+                        on ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500' : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {h.logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={h.logoUrl} alt="" className="w-8 h-8 rounded object-contain" />
+                      ) : (
+                        <Building2 className="w-8 h-8 p-1.5 rounded bg-slate-100 text-slate-500" />
+                      )}
+                      <span className="flex-1">
+                        <span className="block font-semibold text-slate-900">{h.name}</span>
+                        <span className="block text-[11px] text-slate-500 font-mono">
+                          {h.code}
+                          {h.city ? ` · ${h.city}` : ''}
+                          {h.isDefault ? ' · usual' : ''}
+                        </span>
+                      </span>
+                      {on && <Check className="w-4 h-4 text-blue-600" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={enterHospital}
+                disabled={loading}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition-colors flex items-center justify-center space-x-1.5"
+              >
+                <span>{loading ? 'Opening…' : 'Continue'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <p className="text-[11px] text-slate-500">You can switch hospital later from the top bar.</p>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Username or Official Email</label>
@@ -113,6 +189,7 @@ function LoginForm() {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          )}
 
         </div>
 

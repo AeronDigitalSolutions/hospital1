@@ -11,8 +11,8 @@ import {
   SYSTEM_PERMISSIONS,
 } from '@chikitsaalye/auth';
 import { env } from '@chikitsaalye/config';
-import type { UserStatus, AuthTokens, LoginResult, AuthContext } from '@chikitsaalye/types';
-import { prisma, Prisma } from '@chikitsaalye/database';
+import type { UserStatus, AuthTokens, LoginResult, AuthContext, HospitalSummary } from '@chikitsaalye/types';
+import { prisma, Prisma, currentHospitalId, getDefaultHospitalId } from '@chikitsaalye/database';
 import {
   UnauthorizedError,
   ForbiddenError,
@@ -35,6 +35,13 @@ export interface StoredUser {
   designation?: string | null;
   avatarUrl?: string | null;
   patientId?: string | null;
+  personId?: string | null;
+  /** Hospitals this account is a member of (staff). */
+  hospitalIds: string[];
+  /** The membership marked default (or the only one). */
+  defaultHospitalId?: string | null;
+  /** The hospital of the account's own patient registration (patient app accounts). */
+  patientHospitalId?: string | null;
   failedLoginAttempts: number;
   lockoutUntil?: Date | null;
   mfaEnabled: boolean;
@@ -61,9 +68,11 @@ export interface ResolvedSession {
   user: StoredUser;
   permissions: string[];
   sessionId: string;
+  /** The hospital the session works in (chosen at sign-in, switchable). */
+  hospitalId: string;
 }
 
-type RequestContext = { ipAddress?: string; userAgent?: string; requestId?: string };
+type RequestContext = { ipAddress?: string; userAgent?: string; requestId?: string; hospitalId?: string };
 type ActorContext = RequestContext & { actorId: string; actor?: AuthContext };
 
 const MAX_FAILED_ATTEMPTS = 5;
@@ -77,6 +86,8 @@ const DUMMY_PASSWORD_HASH = hashPasswordSync(crypto.randomBytes(32).toString('he
 
 const userInclude = {
   userRoles: { include: { role: { include: { permissions: { include: { permission: true } } } } } },
+  hospitals: { select: { hospitalId: true, isDefault: true } },
+  patient: { select: { hospitalId: true } },
 } satisfies Prisma.UserInclude;
 
 type UserWithRoles = Prisma.UserGetPayload<{ include: typeof userInclude }>;
@@ -95,6 +106,10 @@ function toStoredUser(u: UserWithRoles): StoredUser {
     designation: u.designation,
     avatarUrl: u.avatarUrl,
     patientId: u.patientId,
+    personId: u.personId,
+    hospitalIds: u.hospitals.map((h) => h.hospitalId),
+    defaultHospitalId: (u.hospitals.find((h) => h.isDefault) ?? (u.hospitals.length === 1 ? u.hospitals[0] : undefined))?.hospitalId ?? null,
+    patientHospitalId: u.patient?.hospitalId ?? null,
     failedLoginAttempts: u.failedLoginAttempts,
     lockoutUntil: u.lockoutUntil,
     mfaEnabled: u.mfaEnabled,
@@ -116,6 +131,43 @@ function permissionsOf(u: UserWithRoles): string[] {
 
 function isSuperAdmin(auth?: { roles?: string[] } | null): boolean {
   return Boolean(auth?.roles?.includes(SYSTEM_ROLES.SUPER_ADMIN));
+}
+
+const hospitalSelect = { id: true, code: true, name: true, shortName: true, city: true, logoUrl: true } as const;
+
+/**
+ * Hospitals an account may work in.
+ * - Super admins: every active hospital.
+ * - Staff: their memberships (user_hospitals); an account with none works in its home hospital.
+ * - Patient app accounts: the hospital of their own registration (the app picks others per request).
+ */
+export async function hospitalsForUser(user: Pick<StoredUser, 'id' | 'roles' | 'organizationId' | 'hospitalIds' | 'patientHospitalId'>): Promise<HospitalSummary[]> {
+  if (isSuperAdmin(user)) {
+    const all = await prisma.hospitalOrganization.findMany({ where: { isActive: true }, select: hospitalSelect, orderBy: { name: 'asc' } });
+    return all.map((h) => ({ ...h, isDefault: h.id === user.organizationId }));
+  }
+  if (user.roles.includes(SYSTEM_ROLES.PATIENT) && user.roles.length === 1) {
+    const id = user.patientHospitalId ?? user.organizationId;
+    const h = await prisma.hospitalOrganization.findUnique({ where: { id }, select: hospitalSelect });
+    return h ? [{ ...h, isDefault: true }] : [];
+  }
+  const rows = await prisma.userHospital.findMany({
+    where: { userId: user.id, hospital: { isActive: true } },
+    select: { isDefault: true, hospital: { select: hospitalSelect } },
+  });
+  if (rows.length) {
+    return rows.map((r) => ({ ...r.hospital, isDefault: r.isDefault })).sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+  }
+  const home = await prisma.hospitalOrganization.findUnique({ where: { id: user.organizationId }, select: hospitalSelect });
+  return home ? [{ ...home, isDefault: true }] : [];
+}
+
+/** True when the account may work in this hospital right now (membership revocations apply at once). */
+function mayWorkIn(user: StoredUser, hospitalId: string): boolean {
+  if (isSuperAdmin(user)) return true;
+  if (user.roles.includes(SYSTEM_ROLES.PATIENT) && user.roles.length === 1) return true; // patient routes resolve the registration per request
+  if (user.hospitalIds.length) return user.hospitalIds.includes(hospitalId);
+  return hospitalId === user.organizationId;
 }
 
 export class AuthService {
@@ -216,7 +268,14 @@ export class AuthService {
       data: { failedLoginAttempts: 0, lockoutUntil: null, lastLoginAt: new Date() },
     });
 
-    const { tokens, sessionId } = await this.openSession(user.id, context);
+    const hospitals = await hospitalsForUser(user);
+    let hospital: HospitalSummary | undefined = hospitals.find((h) => h.isDefault) ?? hospitals[0];
+    if (context.hospitalId) {
+      hospital = hospitals.find((h) => h.id === context.hospitalId || h.code === context.hospitalId);
+      if (!hospital) throw new ForbiddenError('You are not a member of that hospital');
+    }
+    if (!hospital) throw new ForbiddenError('This account is not attached to any active hospital');
+    const { tokens, sessionId } = await this.openSession(user.id, context, hospital.id);
     const permissions = permissionsOf(found);
 
     await auditService.logEvent({
@@ -228,7 +287,7 @@ export class AuthService {
       action: 'LOGIN_SUCCESS',
       resource: 'auth',
       requestId: context.requestId || 'req_unknown',
-      metadata: { sessionId, roles: user.roles },
+      metadata: { sessionId, roles: user.roles, hospitalId: hospital.id },
     });
 
     return {
@@ -244,10 +303,12 @@ export class AuthService {
         department: user.department,
       },
       tokens,
+      hospital,
+      hospitals,
     };
   }
 
-  private async openSession(userId: string, context: RequestContext): Promise<{ tokens: AuthTokens; sessionId: string }> {
+  private async openSession(userId: string, context: RequestContext, hospitalId?: string): Promise<{ tokens: AuthTokens; sessionId: string }> {
     const sessionId = crypto.randomUUID();
     const issued = generateAuthTokens(userId, sessionId);
     await prisma.session.create({
@@ -258,6 +319,7 @@ export class AuthService {
         refreshJti: issued.refreshJti,
         userAgent: context.userAgent?.slice(0, 500),
         ipAddress: context.ipAddress,
+        hospitalId: hospitalId ?? null,
         expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000),
       },
     });
@@ -308,11 +370,48 @@ export class AuthService {
     if (!session || session.userId !== userId || session.revokedAt || session.expiresAt <= new Date()) {
       return null;
     }
+    const user = toStoredUser(session.user);
+    const hospitalId = session.hospitalId ?? user.patientHospitalId ?? user.defaultHospitalId ?? user.organizationId;
+    // Removed from this hospital since signing in: the session no longer works anywhere.
+    if (!mayWorkIn(user, hospitalId)) return null;
     return {
-      user: toStoredUser(session.user),
+      user,
       permissions: permissionsOf(session.user),
       sessionId: session.id,
+      hospitalId,
     };
+  }
+
+  /** Hospitals the signed-in account may work in, with the current one marked. */
+  async listHospitals(auth: AuthContext): Promise<{ current: string; hospitals: HospitalSummary[] }> {
+    const found = await prisma.user.findUnique({ where: { id: auth.userId }, include: userInclude });
+    if (!found) throw new NotFoundError('User not found');
+    return { current: auth.hospitalId, hospitals: await hospitalsForUser(toStoredUser(found)) };
+  }
+
+  /**
+   * Moves the current staff session to another hospital the account is a member of.
+   * The tokens stay the same: every request reads the session's hospital afresh.
+   */
+  async switchHospital(auth: AuthContext, hospitalId: string, context: RequestContext = {}): Promise<{ hospital: HospitalSummary }> {
+    if (!auth.sessionId) throw new UnauthorizedError('No session');
+    const found = await prisma.user.findUnique({ where: { id: auth.userId }, include: userInclude });
+    if (!found) throw new NotFoundError('User not found');
+    const user = toStoredUser(found);
+    if (user.roles.includes(SYSTEM_ROLES.PATIENT) && user.roles.length === 1) {
+      throw new ValidationError('The patient app chooses a hospital per request (X-Hospital-Id)');
+    }
+    const hospital = (await hospitalsForUser(user)).find((h) => h.id === hospitalId || h.code === hospitalId);
+    if (!hospital) throw new ForbiddenError('You are not a member of that hospital');
+    await prisma.session.update({ where: { id: auth.sessionId }, data: { hospitalId: hospital.id } });
+    await auditService.logEvent({
+      actor: { id: auth.userId, type: 'USER', ipAddress: context.ipAddress, userAgent: context.userAgent },
+      action: 'HOSPITAL_SWITCHED',
+      resource: 'auth',
+      requestId: context.requestId || 'req_unknown',
+      metadata: { sessionId: auth.sessionId, from: auth.hospitalId, to: hospital.id },
+    });
+    return { hospital };
   }
 
   async logout(sessionId: string | undefined, context: RequestContext & { userId?: string } = {}): Promise<void> {
@@ -502,9 +601,13 @@ export class AuthService {
     }
 
     const roles = await prisma.role.findMany({ where: { code: { in: input.roles } } });
+    // Staff belong to the hospital they were created in; more can be added in Admin > Hospitals.
+    const hospitalId = currentHospitalId() ?? getDefaultHospitalId();
+    const isPatientOnly = input.roles.length > 0 && input.roles.every((r) => r === SYSTEM_ROLES.PATIENT);
     const created = await prisma.user.create({
       data: {
-        organizationId: env.HOSPITAL_CODE,
+        organizationId: hospitalId,
+        ...(isPatientOnly ? {} : { hospitals: { create: [{ hospitalId, isDefault: true }] } }),
         username: input.username,
         email: input.email.toLowerCase(),
         fullName: input.fullName,

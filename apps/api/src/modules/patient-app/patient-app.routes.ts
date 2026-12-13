@@ -31,6 +31,7 @@ import { opdService } from '../opd/opd.service.js';
 import { patientsService } from '../patients/patients.service.js';
 import { localDate, dateOnly } from '../../lib/facility-time.js';
 import { phrRouter } from '../integrations/abdm/phr.routes.js';
+import { currentHospitalSettings } from '../../services/hospital-settings.js';
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
@@ -75,11 +76,21 @@ meRouter.use(authenticate(), (req, _res, next) => {
 
 const pid = (req: Request) => req.auth!.patientId as string;
 
+// "My hospitals": the person's registrations across hospitals; the app picks one with X-Hospital-Id.
+meRouter.get('/hospitals', wrap(async (req, res) => {
+  sendSuccess(req, res, await patientAuthService.myHospitals(req.auth!));
+}));
+meRouter.post('/hospitals/:hospitalId/register', idempotencyMiddleware(), wrap(async (req, res) => {
+  const out = await patientAuthService.registerAtHospital(req.auth!, req.params.hospitalId, ctx(req));
+  sendSuccess(req, res, out, out.created ? 201 : 200);
+}));
+
 // ABDM PHR (P1-P4): ABHA address sign-in, linking, consents, subscriptions, lockers
 meRouter.use('/abha', phrRouter);
 
 meRouter.get('/profile', wrap(async (req, res) => {
   const p = await patientsService.getPatientById(pid(req), req.auth);
+  const h = await currentHospitalSettings();
   sendSuccess(req, res, {
     id: p.id,
     uhid: p.uhid,
@@ -93,6 +104,8 @@ meRouter.get('/profile', wrap(async (req, res) => {
     phone: p.primaryPhone,
     abhaNumber: (p.identifiers || []).find((i) => i.type === 'ABHA_NUMBER')?.value ?? null,
     allergies: (p.allergies || []).filter((a) => a.status === 'ACTIVE').map((a) => ({ allergen: a.allergen, severity: a.severity })),
+    // The hospital this registration (UHID) belongs to.
+    hospital: { id: h.id, code: h.code, name: h.name, shortName: h.shortName, city: h.city, phone: h.phone, logoUrl: h.logoUrl },
   });
 }));
 
@@ -146,7 +159,7 @@ meRouter.post('/appointments/:id/reschedule', validateBody(rescheduleAppointment
 
 // Online payment of the consultation fee
 meRouter.get('/appointments/:id/payment', wrap(async (req, res) => {
-  sendSuccess(req, res, { ...(await paymentsService.status(req.params.id, pid(req))), onlinePaymentEnabled: paymentsService.enabled });
+  sendSuccess(req, res, { ...(await paymentsService.status(req.params.id, pid(req))), onlinePaymentEnabled: await paymentsService.isEnabled() });
 }));
 meRouter.post('/appointments/:id/payment', wrap(async (req, res) => {
   sendSuccess(req, res, await paymentsService.startPayment(req.params.id, pid(req), req.auth), 201);
@@ -158,7 +171,7 @@ meRouter.get('/bills', wrap(async (req, res) => {
   sendSuccess(req, res, bills.map((b) => ({ ...b, discountReason: undefined, payments: b.payments.map((p) => ({ ...p, reference: undefined })) })));
 }));
 meRouter.get('/bills/:id', wrap(async (req, res) => {
-  sendSuccess(req, res, { ...toInvoiceDto(await billingService.get(req.params.id, { patientId: pid(req) }), { patientView: true }), onlinePaymentEnabled: paymentsService.enabled });
+  sendSuccess(req, res, { ...toInvoiceDto(await billingService.get(req.params.id, { patientId: pid(req) }), { patientView: true }), onlinePaymentEnabled: await paymentsService.isEnabled() });
 }));
 meRouter.post('/bills/:id/payment', wrap(async (req, res) => {
   sendSuccess(req, res, await paymentsService.startInvoicePayment(req.params.id, pid(req), req.auth), 201);

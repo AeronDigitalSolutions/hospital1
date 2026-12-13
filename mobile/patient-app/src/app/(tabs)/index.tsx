@@ -34,12 +34,17 @@ export default function Home() {
       <OutboxNote />
       <Title>Namaste{profile ? `, ${profile.fullName.split(' ')[0]}` : ''}</Title>
       {profile && (
-        <Card style={{ backgroundColor: colors.primary, borderColor: colors.primary }}>
+        <Card
+          style={{ backgroundColor: colors.primary, borderColor: colors.primary }}
+          onPress={() => router.push('/hospitals')}
+          accessibilityLabel={`${profile.hospital?.name ?? 'Your hospital'}, UHID ${profile.uhid}. Tap for My hospitals`}
+        >
+          {profile.hospital ? <Text style={{ color: '#fff', fontSize: 14, fontWeight: '700', marginBottom: 4 }}>{profile.hospital.name}</Text> : null}
           <Text style={{ color: '#CFE0F5', fontSize: 13 }}>Your hospital ID (UHID)</Text>
           <Text style={{ color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: 0.5, marginTop: 2 }} selectable>
             {profile.uhid}
           </Text>
-          <Text style={{ color: '#CFE0F5', fontSize: 13, marginTop: 6 }}>Show this at the registration counter.</Text>
+          <Text style={{ color: '#CFE0F5', fontSize: 13, marginTop: 6 }}>Show this at the registration counter. Tap to switch hospital.</Text>
         </Card>
       )}
       <Button title="Book an appointment" onPress={() => router.push('/book')} />

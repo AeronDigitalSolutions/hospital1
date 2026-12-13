@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { env } from '@chikitsaalye/config';
+import { setDefaultHospitalId, withTenantIsolation } from './tenant.js';
+
+setDefaultHospitalId(env.HOSPITAL_CODE);
 
 declare global {
   // eslint-disable-next-line no-var
@@ -8,9 +11,12 @@ declare global {
 
 export const prisma =
   globalThis.prismaGlobal ??
-  new PrismaClient({
-    log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-  });
+  // Every query goes through the multi-hospital isolation layer (see tenant.ts).
+  withTenantIsolation(
+    new PrismaClient({
+      log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    })
+  );
 
 if (env.NODE_ENV !== 'production') {
   globalThis.prismaGlobal = prisma;
@@ -28,3 +34,11 @@ export async function checkDatabaseConnection(): Promise<{ ok: boolean; latencyM
 }
 
 export * from '@prisma/client';
+export {
+  currentHospitalId,
+  runWithHospital,
+  runAsSystem,
+  getDefaultHospitalId,
+  TENANT_MODELS,
+  CrossHospitalWriteError,
+} from './tenant.js';

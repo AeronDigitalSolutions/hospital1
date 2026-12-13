@@ -231,7 +231,6 @@ export async function ensureDemoFixtures(): Promise<void> {
       update: {},
       create: {
         id: p.id,
-        organizationId: env.HOSPITAL_CODE,
         uhid: p.uhid,
         firstName: p.firstName,
         lastName: p.lastName,

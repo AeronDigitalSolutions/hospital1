@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { api, ApiError, isOffline, newIdempotencyKey, setAfterSuccess } from './api';
 import { readCache, writeCache } from './cache';
+import { currentHospitalId } from './hospital';
 
 /**
  * Actions taken with no signal (mark a notification read, cancel an appointment, register for
@@ -20,6 +21,8 @@ export interface OutboxItem {
   /** What the person sees in the "waiting to send" list. */
   label: string;
   createdAt: number;
+  /** The hospital it was done in: sent there even if the patient has switched since. */
+  hospitalId?: string | null;
 }
 export interface OutboxFailure {
   label: string;
@@ -62,7 +65,7 @@ export async function sendOrQueue<T>(item: Omit<OutboxItem, 'id' | 'createdAt'>)
     const list = await load();
     // The same action twice (e.g. tapping "mark read" again) is kept once.
     if (!list.some((x) => x.path === item.path && x.method === item.method)) {
-      list.push({ ...item, id, createdAt: Date.now() });
+      list.push({ ...item, id, createdAt: Date.now(), hospitalId: currentHospitalId() });
       if (list.length > MAX_ITEMS) list.splice(0, list.length - MAX_ITEMS);
       await save();
     }
@@ -79,7 +82,12 @@ export function flushOutbox(): Promise<void> {
     while (list.length) {
       const item = list[0]!;
       try {
-        await api(item.path, { method: item.method, json: item.json, headers: { 'X-Idempotency-Key': item.id }, retries: 1 });
+        await api(item.path, {
+          method: item.method,
+          json: item.json,
+          headers: { 'X-Idempotency-Key': item.id, ...(item.hospitalId ? { 'X-Hospital-Id': item.hospitalId } : {}) },
+          retries: 1,
+        });
       } catch (e) {
         if (isOffline(e) || (e instanceof ApiError && (e.status >= 500 || e.status === 401))) break;
         // Refused for good (e.g. 409: already cancelled or started): drop it and tell the person.

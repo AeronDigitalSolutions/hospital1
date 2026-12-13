@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { prisma, Prisma } from '@chikitsaalye/database';
+import { prisma, Prisma, runWithHospital, runAsSystem } from '@chikitsaalye/database';
+import { currentHospitalSettings, getHospitalSettings } from '../../services/hospital-settings.js';
 import { env } from '@chikitsaalye/config';
 import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError } from '../../middleware/errors.js';
@@ -33,8 +34,14 @@ export interface PaymentStatus {
 }
 
 export class PaymentsService {
-  get enabled() {
-    return env.PAYMENT_PROVIDER !== 'none';
+  /** Online payment is set per hospital (Admin > Hospitals); this is the current request's hospital. */
+  async isEnabled() {
+    return (await currentHospitalSettings()).payment.provider !== 'none';
+  }
+
+  /** Finds a payment link's attempt across hospitals (gateway calls carry no login) and its hospital. */
+  private async attemptByLink(linkId: string) {
+    return runAsSystem(() => prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: linkId }, include: { invoice: true } }));
   }
 
   private async appointmentForPatient(appointmentId: string, patientId: string) {
@@ -65,7 +72,7 @@ export class PaymentsService {
 
   /** Creates (or reuses) the consultation-fee invoice and a payment link for it. */
   async startPayment(appointmentId: string, patientId: string, auth?: AuthContext) {
-    if (!this.enabled) throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
+    if (!(await this.isEnabled())) throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
     const appt = await this.appointmentForPatient(appointmentId, patientId);
     if (appt.status === 'CANCELLED' || appt.status === 'NO_SHOW') throw new ConflictError('This appointment is not active');
     const fee = rupees(appt.doctor.consultationFee);
@@ -94,7 +101,7 @@ export class PaymentsService {
 
   /** Payment link for the outstanding balance of any of the patient's bills. */
   async startInvoicePayment(invoiceId: string, patientId: string, auth?: AuthContext) {
-    if (!this.enabled) throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
+    if (!(await this.isEnabled())) throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
     const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, patientId }, include: { patient: true } });
     if (!invoice) throw new NotFoundError('Bill not found');
     if (invoice.status === 'CANCELLED') throw new ConflictError('This bill is cancelled');
@@ -110,13 +117,15 @@ export class PaymentsService {
 
     const expiresAt = new Date(Date.now() + LINK_TTL_MIN * 60 * 1000);
     const amountPaise = Math.round(due * 100);
+    const pay = (await currentHospitalSettings()).payment;
     let link: { id: string; url: string };
-    if (env.PAYMENT_PROVIDER === 'razorpay') {
+    if (pay.provider === 'razorpay') {
+      if (!pay.keyId || !pay.keySecret) throw new ServiceUnavailableError('Online payment is not set up for this hospital. Please pay at the counter.');
       const res = await fetch('https://api.razorpay.com/v1/payment_links', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Basic ${Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString('base64')}`,
+          authorization: `Basic ${Buffer.from(`${pay.keyId}:${pay.keySecret}`).toString('base64')}`,
         },
         body: JSON.stringify({
           amount: amountPaise,
@@ -139,12 +148,13 @@ export class PaymentsService {
       }
       link = { id: body.id, url: body.short_url };
     } else {
+      if (env.NODE_ENV === 'production') throw new ServiceUnavailableError('Online payment is not available. Please pay at the hospital counter.');
       const id = `mock_${crypto.randomUUID()}`;
       link = { id, url: `${baseUrl()}/api/v1/payments/mock/${id}` };
     }
 
     await prisma.onlinePaymentAttempt.create({
-      data: { invoiceId: invoice.id, provider: env.PAYMENT_PROVIDER, providerLinkId: link.id, paymentUrl: link.url, amount: due, expiresAt },
+      data: { invoiceId: invoice.id, provider: pay.provider, providerLinkId: link.id, paymentUrl: link.url, amount: due, expiresAt },
     });
     await auditService.logEvent({
       actor: { id: auth?.userId || 'system', type: 'PATIENT' },
@@ -152,7 +162,7 @@ export class PaymentsService {
       resource: 'Invoice',
       resourceId: invoice.id,
       requestId: auth?.requestId || 'req_unknown',
-      metadata: { invoiceNumber: invoice.invoiceNumber, amount: due, provider: env.PAYMENT_PROVIDER },
+      metadata: { invoiceNumber: invoice.invoiceNumber, amount: due, provider: pay.provider },
     });
     return { paymentUrl: link.url, invoiceNumber: invoice.invoiceNumber, amount: due, returnUrl: APP_RETURN_URL };
   }
@@ -162,8 +172,19 @@ export class PaymentsService {
    * both arrive). Amount must match the invoice.
    */
   async recordPaid(linkId: string, paymentId: string, amountPaise: number, method: string, requestId = 'req_unknown') {
-    const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: linkId }, include: { invoice: true } });
+    const attempt = await this.attemptByLink(linkId);
     if (!attempt) throw new NotFoundError('Unknown payment link');
+    // Everything below is written in the hospital the bill belongs to.
+    return runWithHospital(attempt.hospitalId, () => this.recordPaidIn(attempt, paymentId, amountPaise, method, requestId));
+  }
+
+  private async recordPaidIn(
+    attempt: NonNullable<Awaited<ReturnType<PaymentsService['attemptByLink']>>>,
+    paymentId: string,
+    amountPaise: number,
+    method: string,
+    requestId: string
+  ) {
     const expected = Math.round(rupees(attempt.amount) * 100);
     if (amountPaise !== expected) {
       await auditService.logEvent({
@@ -224,16 +245,27 @@ export class PaymentsService {
 
   /** Razorpay webhook: signature is HMAC-SHA256 of the raw body with the webhook secret. */
   async handleRazorpayWebhook(rawBody: Buffer, signature: string | undefined, requestId: string) {
-    if (!env.RAZORPAY_WEBHOOK_SECRET || !signature || !safeEqualHex(hmac(env.RAZORPAY_WEBHOOK_SECRET, rawBody.toString('utf8')), signature)) {
-      throw new UnauthorizedError('Invalid webhook signature');
-    }
-    const event = JSON.parse(rawBody.toString('utf8')) as {
+    // Each hospital has its own Razorpay account and webhook secret. The body is parsed only to find
+    // which hospital's secret to check; nothing in it is used until the signature verifies.
+    let event: {
       event: string;
       payload?: {
         payment_link?: { entity?: { id: string } };
         payment?: { entity?: { id: string; amount: number; method?: string; status?: string } };
       };
     };
+    try {
+      event = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      throw new UnauthorizedError('Invalid webhook signature');
+    }
+    const linkId = event.payload?.payment_link?.entity?.id;
+    const attempt = linkId ? await this.attemptByLink(linkId) : null;
+    const secrets = attempt
+      ? [(await getHospitalSettings(attempt.hospitalId)).payment.webhookSecret]
+      : [env.RAZORPAY_WEBHOOK_SECRET ?? null]; // events for links we do not know: home account only
+    const valid = Boolean(signature) && secrets.some((s) => s && safeEqualHex(hmac(s, rawBody.toString('utf8')), signature!));
+    if (!valid) throw new UnauthorizedError('Invalid webhook signature');
     if (event.event !== 'payment_link.paid') return { ignored: event.event };
     const link = event.payload?.payment_link?.entity;
     const pay = event.payload?.payment?.entity;
@@ -248,20 +280,21 @@ export class PaymentsService {
    */
   async handleRazorpayCallback(q: Record<string, string | undefined>, requestId: string): Promise<'paid' | 'failed'> {
     const { razorpay_payment_id: pid, razorpay_payment_link_id: lid, razorpay_payment_link_reference_id: ref, razorpay_payment_link_status: st, razorpay_signature: sig } = q;
-    if (!pid || !lid || !ref || !st || !sig || !env.RAZORPAY_KEY_SECRET) return 'failed';
-    if (!safeEqualHex(hmac(env.RAZORPAY_KEY_SECRET, `${lid}|${ref}|${st}|${pid}`), sig)) return 'failed';
-    if (st !== 'paid') return 'failed';
-    const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: lid }, include: { invoice: true } });
+    if (!pid || !lid || !ref || !st || !sig) return 'failed';
+    const attempt = await this.attemptByLink(lid);
     if (!attempt || attempt.invoiceId !== ref) return 'failed';
+    const keySecret = (await getHospitalSettings(attempt.hospitalId)).payment.keySecret;
+    if (!keySecret || !safeEqualHex(hmac(keySecret, `${lid}|${ref}|${st}|${pid}`), sig)) return 'failed';
+    if (st !== 'paid') return 'failed';
     await this.recordPaid(lid, pid, Math.round(rupees(attempt.amount) * 100), 'razorpay', requestId);
     return 'paid';
   }
 
   /** Development/test only: simulates the gateway marking a link as paid. */
   async mockPay(linkId: string, requestId: string) {
-    if (env.PAYMENT_PROVIDER !== 'mock' || env.NODE_ENV === 'production') throw new NotFoundError('Not found');
-    const attempt = await prisma.onlinePaymentAttempt.findUnique({ where: { providerLinkId: linkId }, include: { invoice: true } });
-    if (!attempt) throw new NotFoundError('Unknown payment link');
+    if (env.NODE_ENV === 'production') throw new NotFoundError('Not found');
+    const attempt = await this.attemptByLink(linkId);
+    if (!attempt || attempt.provider !== 'mock') throw new NotFoundError('Unknown payment link');
     await this.recordPaid(linkId, `pay_mock_${crypto.randomUUID().slice(0, 12)}`, Math.round(rupees(attempt.amount) * 100), 'mock', requestId);
   }
 }

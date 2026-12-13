@@ -50,6 +50,7 @@ function Guard() {
       <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
       <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
       <Stack.Screen name="bills" options={{ title: 'My bills' }} />
+      <Stack.Screen name="hospitals" options={{ title: 'My hospitals' }} />
       <Stack.Screen name="bill/[id]" options={{ title: 'Bill' }} />
       <Stack.Screen name="stays" options={{ title: 'Hospital stays' }} />
       <Stack.Screen name="admission/[id]" options={{ title: 'Hospital stay' }} />

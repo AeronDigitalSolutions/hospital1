@@ -7,6 +7,7 @@
  * Calls use the gateway session token; URLs come from settings (sandbox by default).
  */
 import { env } from '@chikitsaalye/config';
+import { abdmIds } from '../../../services/hospital-settings.js';
 import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, ValidationError } from '../../../middleware/errors.js';
 import { auditService } from '../../../services/audit.service.js';
@@ -48,7 +49,7 @@ export async function bridgeStatus() {
   } catch (e) {
     error = (e as Error).message.slice(0, 300);
   }
-  return { clientId: env.ABDM_CLIENT_ID ?? null, hipId: hipId() || null, hiuId: hiuId() || null, hipName: env.ABDM_HIP_NAME ?? null, expectedBridgeUrl: expectedBridgeUrl(), services, error };
+  return { clientId: env.ABDM_CLIENT_ID ?? null, hipId: hipId() || null, hiuId: hiuId() || null, hipName: abdmIds().hipName || null, expectedBridgeUrl: expectedBridgeUrl(), services, error };
 }
 
 export async function setBridgeUrl(auth: AuthContext, input: { url?: string }, requestId?: string) {
@@ -88,7 +89,7 @@ export async function registerBridgeServices(
   const facilityId = checkFacilityId(input.facilityId);
   const facilityName = String(input.facilityName ?? '').trim();
   if (!/^[A-Za-z][A-Za-z0-9 .,&()'-]{1,149}$/.test(facilityName)) throw new ValidationError('Give the facility name as it appears in HFR');
-  const hipName = String(input.hipName ?? env.ABDM_HIP_NAME ?? facilityName).trim();
+  const hipName = String(input.hipName ?? (abdmIds().hipName || facilityName)).trim();
   if (!/^[A-Za-z][A-Za-z0-9 .,&()'-]{1,99}$/.test(hipName)) throw new ValidationError('The HIP name is what patients see in their ABHA app; use letters, digits and spaces');
   const bridgeId = String(input.bridgeId ?? env.ABDM_CLIENT_ID ?? '').trim();
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(bridgeId)) throw new ValidationError('The bridge id is the ABDM client id (letters, digits, _ and -)');

@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { currentHospitalBrief } from '../../../services/hospital-settings.js';
 import { prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { authenticate, requirePermission } from '../../../middleware/auth.js';
@@ -38,7 +39,7 @@ fhirRouter.get('/metadata', (_req, res) =>
     date: new Date().toISOString(),
     kind: 'instance',
     software: { name: 'Chikitsaalye HMS' },
-    implementation: { description: `${env.HOSPITAL_NAME} FHIR document export`, url: `${env.API_URL.replace(/\/$/, '')}/api/v1/fhir` },
+    implementation: { description: `${currentHospitalBrief().name} FHIR document export`, url: `${env.API_URL.replace(/\/$/, '')}/api/v1/fhir` },
     fhirVersion: '4.0.1',
     format: ['application/fhir+json'],
     rest: [{ mode: 'server', resource: [{ type: 'Patient', interaction: [{ code: 'read' }] }, { type: 'Bundle', interaction: [{ code: 'read' }] }] }],

@@ -1,4 +1,4 @@
-import { prisma, Prisma } from '@chikitsaalye/database';
+import { prisma, Prisma, runWithHospital } from '@chikitsaalye/database';
 import { IntegrationError, redact } from './http.js';
 
 /**
@@ -112,6 +112,13 @@ async function fail(id: string, attempts: number, maxAttempts: number, err: unkn
 async function processMessage(id: string) {
   const m = await prisma.integrationMessage.findUnique({ where: { id } });
   if (!m || m.status !== 'IN_PROGRESS') return;
+  // The worker serves every hospital: each message is handled inside the hospital that queued it,
+  // so its reads are scoped and its writes (and ABDM ids in headers) are that hospital's.
+  return runWithHospital(m.hospitalId, () => processClaimed(m));
+}
+
+async function processClaimed(m: NonNullable<Awaited<ReturnType<typeof prisma.integrationMessage.findUnique>>>) {
+  const id = m.id;
   const handler = handlers.get(m.kind);
   if (!handler) {
     await fail(m.id, m.maxAttempts, m.maxAttempts, new IntegrationError(`No handler for ${m.kind}`, false));

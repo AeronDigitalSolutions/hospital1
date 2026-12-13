@@ -1,4 +1,5 @@
 import { constants, createPublicKey, createVerify, publicEncrypt, randomUUID, type KeyObject } from 'node:crypto';
+import { abdmIds } from '../../../services/hospital-settings.js';
 import { env } from '@chikitsaalye/config';
 import { IntegrationError, httpJson } from '../http.js';
 
@@ -42,14 +43,16 @@ export async function gatewayHeaders(extra: Record<string, string> = {}, request
     TIMESTAMP: new Date().toISOString(),
     'X-CM-ID': env.ABDM_CM_ID,
     // Calls made as a Health Information User carry X-HIU-ID instead.
-    ...('X-HIU-ID' in extra ? {} : { 'X-HIP-ID': env.ABDM_HIP_ID ?? '' }),
+    ...('X-HIU-ID' in extra ? {} : { 'X-HIP-ID': hipId() }),
     ...extra,
   };
   return { requestId, headers };
 }
 
-export const hiuId = () => env.ABDM_HIU_ID || env.ABDM_HIP_ID || '';
-export const hipId = () => env.ABDM_HIP_ID || '';
+/** The current hospital's ids: each hospital is its own HIP/HIU, and one bridge serves them all. */
+export const hiuId = () => abdmIds().hiuId;
+export const hipId = () => abdmIds().hipId;
+export const hipName = () => abdmIds().hipName;
 
 export async function gatewayPost(path: string, body: unknown, extra: Record<string, string> = {}, presetRequestId?: string) {
   const { requestId, headers } = await gatewayHeaders(extra, presetRequestId);

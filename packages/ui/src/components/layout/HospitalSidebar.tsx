@@ -17,6 +17,7 @@ import {
   BarChart3,
   ShieldAlert,
   Settings,
+  Building2,
   Share2,
   Database,
   Hospital,
@@ -269,6 +270,14 @@ export const HOSPITAL_NAV_GROUPS: SidebarNavGroup[] = [
         description: 'ABHA Scan & Share queue, records shared to ABHA, PACS link and integration log',
         category: 'National Integrations',
         allowedRoles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'REGISTRATION_DESK', 'HOSPITAL_LEADERSHIP'],
+      },
+      {
+        name: 'Hospitals',
+        href: '/administration/hospitals',
+        icon: Building2,
+        description: 'Hospitals on the platform: name, logo, UHID prefix, ABDM ids, payment/SMS keys and staff access',
+        category: 'Security & Administration',
+        allowedRoles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN'],
       },
       {
         name: 'Administration & Users',

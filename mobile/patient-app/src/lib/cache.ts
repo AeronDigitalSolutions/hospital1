@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
+import { currentHospitalId } from './hospital';
 
 /**
  * Saved copies of API answers so screens open instantly and still work with no signal.
@@ -40,7 +41,17 @@ function fileName(key: string) {
   return `${key.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 60)}-${h.toString(36)}.json`;
 }
 
-export async function readCache<T>(key: string): Promise<CacheEntry<T> | null> {
+/**
+ * Answers of hospital endpoints ("me:/me/...") belong to one hospital: they are kept apart per
+ * hospital, so switching never shows one hospital's bills under another's name.
+ */
+function scoped(key: string) {
+  const h = currentHospitalId();
+  return h && key.startsWith('me:/') ? `h:${h}|${key}` : key;
+}
+
+export async function readCache<T>(rawKey: string): Promise<CacheEntry<T> | null> {
+  const key = scoped(rawKey);
   const hit = memory.get(key);
   if (hit) return hit as CacheEntry<T>;
   const d = folder();
@@ -57,7 +68,8 @@ export async function readCache<T>(key: string): Promise<CacheEntry<T> | null> {
   }
 }
 
-export async function writeCache<T>(key: string, data: T, etag: string | null) {
+export async function writeCache<T>(rawKey: string, data: T, etag: string | null) {
+  const key = scoped(rawKey);
   const entry: CacheEntry<T> = { data, etag, savedAt: Date.now() };
   memory.set(key, entry);
   const d = folder();
@@ -74,7 +86,8 @@ export async function writeCache<T>(key: string, data: T, etag: string | null) {
 }
 
 /** Deletes one saved copy (the server says it no longer exists or may no longer be seen). */
-export async function dropCache(key: string) {
+export async function dropCache(rawKey: string) {
+  const key = scoped(rawKey);
   memory.delete(key);
   const d = folder();
   if (!d) return;

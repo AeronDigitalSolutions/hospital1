@@ -18,6 +18,8 @@ import type {
   AuthContext,
 } from '@chikitsaalye/types';
 import { NotFoundError } from '../../middleware/errors.js';
+import { matchOrCreatePerson } from '../persons/persons.service.js';
+import { currentHospitalSettings } from '../../services/hospital-settings.js';
 import { auditService } from '../../services/audit.service.js';
 
 export interface IPatientsService {
@@ -51,11 +53,12 @@ const fullInclude = {
  */
 export class PatientsService implements IPatientsService {
   /** UHIDs come from a Postgres sequence: unique across restarts and concurrent requests. */
-  private async generateUhid(tx: Prisma.TransactionClient): Promise<string> {
+  /** The prefix is the hospital's own (e.g. UPUMS), so a UHID says where it was issued. */
+  private async generateUhid(tx: Prisma.TransactionClient, prefix: string): Promise<string> {
     const rows = await tx.$queryRaw<{ seq: bigint }[]>`SELECT nextval('patient_uhid_seq') AS seq`;
     const seq = Number(rows[0].seq);
     const year = new Date().getFullYear();
-    return `${env.UHID_PREFIX}-${year}-${String(seq).padStart(6, '0')}`;
+    return `${prefix}-${year}-${String(seq).padStart(6, '0')}`;
   }
 
   private actor(auth?: AuthContext) {
@@ -211,8 +214,9 @@ export class PatientsService implements IPatientsService {
   async createPatient(data: CreatePatientInput, auth?: AuthContext): Promise<PatientDetailDto> {
     const id = crypto.randomUUID();
 
+    const hospital = await currentHospitalSettings();
     const created = await prisma.$transaction(async (tx) => {
-      const uhid = await this.generateUhid(tx);
+      const uhid = await this.generateUhid(tx, hospital.uhidPrefix);
 
       // Prepare normalized identifiers (including generated canonical UHID)
       const identifiers = [
@@ -220,7 +224,7 @@ export class PatientsService implements IPatientsService {
           id: crypto.randomUUID(),
           type: 'UHID',
           value: uhid,
-          issuingAuthority: env.UHID_PREFIX,
+          issuingAuthority: hospital.uhidPrefix,
           isPrimary: true,
         },
         ...data.identifiers.map((ident) => ({
@@ -321,10 +325,22 @@ export class PatientsService implements IPatientsService {
       }));
 
 
+      // One Person per human across hospitals: this registration joins it (see persons.service).
+      const personId = await matchOrCreatePerson(tx, {
+        firstName: data.firstName,
+        middleName: data.middleName || null,
+        lastName: data.lastName,
+        gender: data.gender,
+        dateOfBirth: new Date(data.dateOfBirth),
+        mobile: data.contacts.find((c) => c.type === 'PHONE' && c.isPrimary)?.value ?? data.contacts.find((c) => c.type === 'PHONE')?.value,
+        abhaNumber: data.identifiers.find((i) => i.type === 'ABHA_NUMBER')?.value,
+        abhaAddress: data.identifiers.find((i) => i.type === 'ABHA_ADDRESS')?.value,
+      });
+
       return tx.patient.create({
         data: {
           id,
-          organizationId: auth?.organizationId || env.HOSPITAL_CODE,
+          personId,
           uhid,
           firstName: data.firstName,
           middleName: data.middleName || null,

@@ -1,4 +1,6 @@
 import express, { Router, Request, Response, NextFunction } from 'express';
+import { abdmIds, hospitalIdForAbdmId } from '../../../services/hospital-settings.js';
+import { runWithHospital } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { authenticate, requirePermission } from '../../../middleware/auth.js';
 import { sendSuccess } from '../../../middleware/response-envelope.js';
@@ -59,7 +61,7 @@ const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : unde
 export const abdmRouter = Router();
 abdmRouter.use(authenticate());
 
-abdmRouter.get('/status', (req, res) => sendSuccess(req, res, { enabled: abdmEnabled(), mode: env.ABDM_MODE, hipId: abdmEnabled() ? env.ABDM_HIP_ID ?? null : null }));
+abdmRouter.get('/status', (req, res) => sendSuccess(req, res, { enabled: abdmEnabled(), mode: env.ABDM_MODE, hipId: abdmEnabled() ? abdmIds().hipId || null : null }));
 
 abdmRouter.post(
   '/abha/otp',
@@ -256,7 +258,18 @@ abdmCallbackRouter.use((req, res, next) => {
         res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Gateway token not accepted' } });
         return;
       }
-      next();
+      // One bridge serves every hospital: the gateway names the facility in X-HIP-ID / X-HIU-ID,
+      // and the callback is handled inside that hospital. Without either header it runs unscoped
+      // and the handler finds its hospital from the message it answers.
+      const named = req.header('x-hip-id') || req.header('x-hiu-id');
+      if (!named) return next();
+      return hospitalIdForAbdmId(named).then((hospitalId) => {
+        if (!hospitalId) {
+          res.status(404).json({ error: { code: 'UNKNOWN_FACILITY', message: 'This bridge does not serve that facility' } });
+          return;
+        }
+        runWithHospital(hospitalId, () => next());
+      });
     })
     .catch(next);
 });

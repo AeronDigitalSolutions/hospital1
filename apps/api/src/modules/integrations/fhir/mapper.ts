@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { abdmIds, currentHospitalBrief } from '../../../services/hospital-settings.js';
 import { prisma, Prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { ConflictError, NotFoundError } from '../../../middleware/errors.js';
@@ -15,7 +16,7 @@ export type HiType = 'OPConsultation' | 'Prescription' | 'DiagnosticReport' | 'D
 
 /** Deterministic RFC 4122 (version 5 style) UUID from a name. */
 export function stableUuid(name: string) {
-  const h = createHash('sha1').update(`chikitsaalye:${env.HOSPITAL_CODE}:${name}`).digest();
+  const h = createHash('sha1').update(`chikitsaalye:${currentHospitalBrief().code}:${name}`).digest();
   h[6] = (h[6] & 0x0f) | 0x50;
   h[8] = (h[8] & 0x3f) | 0x80;
   const x = h.subarray(0, 16).toString('hex');
@@ -89,7 +90,7 @@ function addPatient(b: DocumentBuilder, p: PatientRow) {
     resourceType: 'Patient',
     meta: { profile: [PROFILE.Patient] },
     identifier: [
-      { type: cc(SYSTEM.V2_0203, 'MR', 'Medical record number'), system: `urn:${env.HOSPITAL_CODE.toLowerCase()}:uhid`, value: p.uhid },
+      { type: cc(SYSTEM.V2_0203, 'MR', 'Medical record number'), system: `urn:${currentHospitalBrief().code.toLowerCase()}:uhid`, value: p.uhid },
       ...p.identifiers
         .filter((i) => i.type === 'ABHA_NUMBER' || i.type === 'ABHA_ADDRESS')
         .map((i) =>
@@ -117,8 +118,8 @@ function addOrganization(b: DocumentBuilder) {
   return b.add('Organization/hospital', () => ({
     resourceType: 'Organization',
     meta: { profile: [PROFILE.Organization] },
-    identifier: env.ABDM_HIP_ID ? [{ type: cc(SYSTEM.V2_0203, 'PRN', 'Provider number'), system: SYSTEM.HFR, value: env.ABDM_HIP_ID }] : undefined,
-    name: env.HOSPITAL_NAME,
+    identifier: abdmIds().hipId ? [{ type: cc(SYSTEM.V2_0203, 'PRN', 'Provider number'), system: SYSTEM.HFR, value: abdmIds().hipId }] : undefined,
+    name: currentHospitalBrief().name,
   }));
 }
 
@@ -145,7 +146,7 @@ function addEncounter(b: DocumentBuilder, e: { id: string; encounterNumber: stri
   return b.add(`Encounter/${e.id}`, () => ({
     resourceType: 'Encounter',
     meta: { profile: [PROFILE.Encounter] },
-    identifier: [{ system: `urn:${env.HOSPITAL_CODE.toLowerCase()}:encounter`, value: e.encounterNumber }],
+    identifier: [{ system: `urn:${currentHospitalBrief().code.toLowerCase()}:encounter`, value: e.encounterNumber }],
     status: { COMPLETED: 'finished', CANCELLED: 'cancelled', PLANNED: 'planned', OPEN: 'in-progress', IN_PROGRESS: 'in-progress' }[e.status] ?? 'unknown',
     class: { system: SYSTEM.ACT_CODE, code: cls.code, display: cls.display },
     subject: patient,
@@ -285,7 +286,7 @@ function labReport(
   return b.add(`DiagnosticReport/lab/${item.id}`, () => ({
     resourceType: 'DiagnosticReport',
     meta: { profile: [PROFILE.DiagnosticReportLab] },
-    identifier: [{ system: `urn:${env.HOSPITAL_CODE.toLowerCase()}:lab-order`, value: `${order.orderNumber}/${item.id.slice(0, 8)}` }],
+    identifier: [{ system: `urn:${currentHospitalBrief().code.toLowerCase()}:lab-order`, value: `${order.orderNumber}/${item.id.slice(0, 8)}` }],
     status: item.status === 'VERIFIED' ? 'final' : 'preliminary',
     category: [cc(SYSTEM.V2_0074, 'LAB', 'Laboratory')],
     code: panel ? cc(SYSTEM.LOINC, panel.code, panel.display, item.testName) : textOnly(item.testName),
@@ -326,7 +327,7 @@ function imagingReport(
   return b.add(`DiagnosticReport/imaging/${o.id}`, () => ({
     resourceType: 'DiagnosticReport',
     meta: { profile: [PROFILE.DiagnosticReportImaging] },
-    identifier: [{ system: `urn:${env.HOSPITAL_CODE.toLowerCase()}:imaging-order`, value: o.orderNumber }],
+    identifier: [{ system: `urn:${currentHospitalBrief().code.toLowerCase()}:imaging-order`, value: o.orderNumber }],
     status: o.status === 'REPORTED' ? 'final' : 'preliminary',
     category: [cc(SYSTEM.V2_0074, 'RAD', 'Radiology')],
     code: textOnly(o.procedureName),
@@ -354,7 +355,7 @@ function composition(
     resourceType: 'Composition',
     meta: { versionId: '1', profile: [profile] },
     language: 'en-IN',
-    identifier: { system: `urn:${env.HOSPITAL_CODE.toLowerCase()}:document`, value: stableUuid(key) },
+    identifier: { system: `urn:${currentHospitalBrief().code.toLowerCase()}:document`, value: stableUuid(key) },
     status: 'final',
     type: cc(SYSTEM.SNOMED, type.code, type.display),
     subject: ctx.patient,

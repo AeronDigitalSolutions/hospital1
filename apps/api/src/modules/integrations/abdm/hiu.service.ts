@@ -10,7 +10,7 @@
  * Received data is erased when the consent's dataEraseAt passes or the consent is revoked.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { prisma, Prisma } from '@chikitsaalye/database';
+import { prisma, Prisma, runWithHospital, runAsSystem } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import type { AuthContext } from '@chikitsaalye/types';
 import { ConflictError, NotFoundError, ValidationError } from '../../../middleware/errors.js';
@@ -350,7 +350,15 @@ interface PushBody {
  * pushes); it is safe because it only accepts a transaction we started and data that decrypts
  * with the key we generated for it.
  */
+/** Records pushed for one of our consents are stored in the hospital that asked for them. */
 export async function receiveDataPush(body: PushBody) {
+  const owner = body?.transactionId
+    ? await runAsSystem(() => prisma.abdmConsent.findUnique({ where: { transactionId: body.transactionId }, select: { hospitalId: true } }))
+    : null;
+  return owner ? runWithHospital(owner.hospitalId, () => receiveDataPushIn(body)) : receiveDataPushIn(body);
+}
+
+async function receiveDataPushIn(body: PushBody) {
   if (!body.transactionId || !Array.isArray(body.entries)) throw new ValidationError('transactionId and entries are required');
   const c = await prisma.abdmConsent.findUnique({ where: { transactionId: body.transactionId } });
   if (!c || c.role !== 'HIU' || !c.keyPrivate || !c.keyNonce) throw new NotFoundError('Unknown transaction');

@@ -14,7 +14,8 @@ export interface ClientShellProps {
 const PUBLIC_PATHS = ['/auth/login', '/privacy', '/account-deletion'];
 
 const ShellContent: React.FC<ClientShellProps> = ({ children }) => {
-  const { user, isLoading, logout } = useAuth();
+  const { user, isLoading, logout, hospital, hospitals, switchHospital } = useAuth();
+  const [switching, setSwitching] = React.useState(false);
   const pathname = usePathname() || '/';
   const router = useRouter();
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
@@ -41,6 +42,39 @@ const ShellContent: React.FC<ClientShellProps> = ({ children }) => {
 
   const isPatient = user.roles.includes(SYSTEM_ROLES.PATIENT) && user.roles.length === 1;
 
+  // Everything on screen belongs to one hospital, so switching reloads the page in the new one.
+  const onSwitch = async (id: string) => {
+    if (!hospital || id === hospital.id) return;
+    setSwitching(true);
+    try {
+      await switchHospital(id);
+      window.location.reload();
+    } catch (err) {
+      setSwitching(false);
+      window.alert(err instanceof Error ? err.message : 'Could not switch hospital');
+    }
+  };
+
+  const hospitalSwitcher =
+    !isPatient && hospitals.length > 1 && hospital ? (
+      <label className="inline-flex items-center gap-1 text-[10px] font-mono">
+        <span className="sr-only">Working at</span>
+        <select
+          value={hospital.id}
+          disabled={switching}
+          onChange={(e) => onSwitch(e.target.value)}
+          title="Switch hospital"
+          className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-semibold border border-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {hospitals.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.code} — {h.shortName || h.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : undefined;
+
   const handleSignOut = async () => {
     signingOut.current = true;
     await logout();
@@ -58,8 +92,9 @@ const ShellContent: React.FC<ClientShellProps> = ({ children }) => {
           headerProps={{
             hospitalName: isPatient
               ? 'Chikitsaalye Patient Portal'
-              : 'Uttar Pradesh University of Medical Sciences Hospital',
-            facilityCode: user.organizationId || 'UPUMS-MAIN',
+              : hospital?.name || 'Chikitsaalye',
+            facilityCode: hospital?.code || user.hospitalId || user.organizationId || '',
+            hospitalSwitcher,
             activeDepartment: isPatient ? 'My Health Record' : user.department || 'Hospital Operations',
             currentUser: {
               name: user.fullName,

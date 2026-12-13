@@ -1,4 +1,6 @@
 import { prisma, Prisma } from '@chikitsaalye/database';
+import { abdmIds } from '../../../services/hospital-settings.js';
+import { attachAbhaNumber } from '../../persons/persons.service.js';
 import { env } from '@chikitsaalye/config';
 import { createPatientSchema } from '@chikitsaalye/validation';
 import type { AuthContext } from '@chikitsaalye/types';
@@ -101,7 +103,7 @@ export async function startVerification(auth: AuthContext, input: { patientId: s
   if (input.method !== 'mobile' && input.method !== 'aadhaar') throw new ValidationError('OTP method is mobile or aadhaar');
   const abhaNumber = normaliseAbhaNumber(input.abhaNumber);
   const p = await patientOr404(input.patientId);
-  const other = await prisma.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_NUMBER', value: abhaNumber } } });
+  const other = await prisma.patientIdentifier.findFirst({ where: { type: 'ABHA_NUMBER', value: abhaNumber } });
   if (other && other.patientId !== p.id) throw new ConflictError('This ABHA number is already linked to another patient record');
   const recent = await prisma.abhaVerification.count({ where: { patientId: p.id, createdAt: { gt: new Date(Date.now() - 3600_000) } } });
   if (recent >= MAX_OTP_SENDS_PER_HOUR) throw new ConflictError('Too many OTP requests for this patient; try again later');
@@ -199,12 +201,14 @@ export async function linkAbha(auth: AuthContext, input: { verificationId: strin
   await prisma.$transaction(async (tx) => {
     for (const [type, value] of [['ABHA_NUMBER', prof.abhaNumber], ['ABHA_ADDRESS', prof.abhaAddress]] as const) {
       if (!value) continue;
-      const taken = await tx.patientIdentifier.findUnique({ where: { type_value: { type, value } } });
+      const taken = await tx.patientIdentifier.findFirst({ where: { type, value } });
       if (taken && taken.patientId !== p.id) throw new ConflictError('This ABHA is already linked to another patient record');
       const mine = p.identifiers.find((i) => i.type === type);
       if (mine && mine.value !== value) await tx.patientIdentifier.delete({ where: { id: mine.id } });
       if (!taken) await tx.patientIdentifier.create({ data: { patientId: p.id, type, value, issuingAuthority: 'ABDM', isPrimary: false } });
     }
+    // The verified ABHA number identifies the human: record it on the Person shared across hospitals.
+    await attachAbhaNumber(tx, p.id, prof.abhaNumber, prof.abhaAddress);
     await tx.abhaVerification.update({ where: { id: v.id }, data: { status: 'LINKED' } });
   });
   await auditService.logEvent({
@@ -341,7 +345,7 @@ registerHandler('ABDM_LINK_CARE_CONTEXT', async (payload: { careContextId: strin
   if (cc.status === 'LINKED') return { status: 'SUCCEEDED', result: { alreadyLinked: true } };
   const abha = await abhaOf(cc.patientId);
   if (!abha || abha.address !== cc.abhaAddress) throw new IntegrationError('The patient no longer has this ABHA linked', false);
-  const token = await prisma.abdmLinkToken.findUnique({ where: { abhaAddress: abha.address } });
+  const token = await prisma.abdmLinkToken.findFirst({ where: { abhaAddress: abha.address } });
   if (!token || token.expiresAt < new Date(Date.now() + 60_000)) {
     // One token request per ABHA per day; the care context waits for it.
     await enqueue({
@@ -403,9 +407,9 @@ export async function onGenerateToken(body: { abhaAddress?: string; linkToken?: 
   const expected = (msg?.payload as { abhaAddress?: string } | undefined)?.abhaAddress;
   if (!msg || expected !== body.abhaAddress) return; // not ours, or not for this ABHA: ignore
   await prisma.abdmLinkToken.upsert({
-    where: { abhaAddress: body.abhaAddress },
+    where: { hospitalId_abhaAddress: { hospitalId: msg.hospitalId, abhaAddress: body.abhaAddress } },
     update: { token: body.linkToken, expiresAt: new Date(Date.now() + LINK_TOKEN_TTL_MS) },
-    create: { abhaAddress: body.abhaAddress, token: body.linkToken, expiresAt: new Date(Date.now() + LINK_TOKEN_TTL_MS) },
+    create: { hospitalId: msg.hospitalId, abhaAddress: body.abhaAddress, token: body.linkToken, expiresAt: new Date(Date.now() + LINK_TOKEN_TTL_MS) },
   });
   await completeByCorrelation(correlation, { ok: true, result: { tokenReceived: true } });
   await wake({ kind: 'ABDM_LINK_CARE_CONTEXT', patientId: msg.patientId });
@@ -454,7 +458,7 @@ export async function onPatientShare(requestId: string | undefined, body: ShareP
   if (!requestId) throw new ValidationError('REQUEST-ID header is required');
   const pt = body.profile?.patient;
   if (!pt?.abhaAddress || !pt.name) throw new ValidationError('profile.patient with abhaAddress and name is required');
-  if (body.metaData?.hipId && env.ABDM_HIP_ID && body.metaData.hipId !== env.ABDM_HIP_ID) throw new ValidationError('This share is for a different facility');
+  if (body.metaData?.hipId && abdmIds().hipId && body.metaData.hipId !== abdmIds().hipId) throw new ValidationError('This share is for a different facility');
   const existing = await prisma.abdmShareRequest.findUnique({ where: { requestId } });
   if (existing) return existing;
   const tokenDate = localDate();

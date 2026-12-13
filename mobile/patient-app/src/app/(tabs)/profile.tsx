@@ -21,6 +21,10 @@ export default function Profile() {
 
   return (
     <Screen>
+      <Card onPress={() => router.push('/hospitals')} accessibilityLabel={`Hospital: ${profile.hospital?.name ?? HOSPITAL_NAME}. Open My hospitals`}>
+        <Row label="Hospital" value={profile.hospital?.name ?? HOSPITAL_NAME} />
+        <Body muted style={{ fontSize: 13 }}>My hospitals: switch or register at another hospital ›</Body>
+      </Card>
       <Card>
         <Row label="Name" value={profile.fullName} />
         <Row label="UHID" value={profile.uhid} />
@@ -34,8 +38,10 @@ export default function Profile() {
 
       <Subtitle>Help</Subtitle>
       <Card>
-        <Body>{HOSPITAL_NAME}</Body>
-        {SUPPORT_PHONE ? <Button title={`Call ${SUPPORT_PHONE}`} variant="secondary" onPress={() => Linking.openURL(`tel:${SUPPORT_PHONE}`)} /> : null}
+        <Body>{profile.hospital?.name ?? HOSPITAL_NAME}</Body>
+        {profile.hospital?.phone ? (
+          <Button title={`Call ${profile.hospital.phone}`} variant="secondary" onPress={() => Linking.openURL(`tel:${profile.hospital!.phone}`)} />
+        ) : SUPPORT_PHONE ? <Button title={`Call ${SUPPORT_PHONE}`} variant="secondary" onPress={() => Linking.openURL(`tel:${SUPPORT_PHONE}`)} /> : null}
         <Button title="Privacy policy" variant="secondary" onPress={() => Linking.openURL(PRIVACY_POLICY_URL)} />
       </Card>
 

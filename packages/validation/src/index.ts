@@ -11,3 +11,4 @@ export * from './ipd.js';
 export * from './emergency.js';
 export * from './ot.js';
 export * from './icu.js';
+export * from './hospital.js';

@@ -15,23 +15,51 @@ datasource db {
 // Hospital Organization / Facility
 // ------------------------------------------------------------------------------
 model HospitalOrganization {
-  id        String   @id @default(uuid())
-  code      String   @unique // e.g. UPUMS-MAIN
+  id        String  @id @default(uuid())
+  code      String  @unique // e.g. UPUMS-MAIN
   name      String
+  shortName String?
   legalName String?
   address   String?
+  city      String?
+  district  String?
+  state     String?
+  pincode   String?
   phone     String?
   email     String?
   website   String?
-  timezone  String   @default("Asia/Kolkata")
-  currency  String   @default("INR")
-  isActive  Boolean  @default(true)
+  logoUrl   String?
+  timezone  String  @default("Asia/Kolkata")
+  currency  String  @default("INR")
+  isActive  Boolean @default(true)
   metadata  Json?
+
+  /// Prefix of this hospital's patient numbers (UHID), e.g. UPUMS -> UPUMS-2026-000123. Unique so numbers never clash.
+  uhidPrefix String? @unique
+
+  /// ABDM: each hospital is its own Health Information Provider/User (one bridge can serve several).
+  abdmHipId    String? @unique
+  abdmHipName  String?
+  abdmHiuId    String? @unique
+  abdmHfrId    String?
+  abdmLockerId String?
+
+  /// Payments. Secrets are stored encrypted (AES-256-GCM, SETTINGS_ENCRYPTION_KEY); never returned by the API.
+  paymentProvider          String? // none | mock | razorpay; null = server default
+  razorpayKeyId            String?
+  razorpayKeySecretEnc     String?
+  razorpayWebhookSecretEnc String?
+
+  /// SMS (OTP, deep links, reminders). Null = server default sender.
+  smsProvider   String? // console | msg91
+  smsSenderId   String?
+  smsAuthKeyEnc String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users    User[]
-  patients Patient[]
+  users       User[]
+  memberships UserHospital[]
 
   @@map("hospital_organizations")
 }
@@ -39,6 +67,45 @@ model HospitalOrganization {
 // ------------------------------------------------------------------------------
 // User & Authentication Foundation
 // ------------------------------------------------------------------------------
+/// A staff member's access to a hospital. A doctor who works at two hospitals has two rows and
+/// picks one at sign-in; everything they then see is limited to that hospital.
+model UserHospital {
+  userId     String
+  hospitalId String
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hospital HospitalOrganization @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@id([userId, hospitalId])
+  @@index([hospitalId])
+  @@map("user_hospitals")
+}
+
+/// One record per human, across hospitals: who the patient is (matched on ABHA number or
+/// verified mobile). Each hospital keeps its own registration (Patient, with its own UHID)
+/// pointing here. The patient app account belongs to the Person.
+model Person {
+  id          String   @id @default(uuid())
+  firstName   String
+  middleName  String?
+  lastName    String
+  gender      Gender
+  dateOfBirth DateTime
+  mobile      String? // verified mobile, 10 digits
+  abhaNumber  String?  @unique
+  abhaAddress String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  registrations Patient[]
+  users         User[]
+
+  @@index([mobile])
+  @@map("persons")
+}
+
 enum UserStatus {
   ACTIVE
   INVITED
@@ -60,6 +127,7 @@ model User {
   designation         String?
   avatarUrl           String?
   patientId           String?
+  personId            String? // patient app account: the Person whose registrations it can use
   failedLoginAttempts Int        @default(0)
   lockoutUntil        DateTime?
   mfaEnabled          Boolean    @default(false)
@@ -70,8 +138,10 @@ model User {
 
   organization HospitalOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   patient      Patient?             @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  person       Person?              @relation(fields: [personId], references: [id], onDelete: SetNull)
   userRoles    UserRole[]
   sessions     Session[]
+  hospitals    UserHospital[]
   pushTokens   DevicePushToken[]
 
   // Attending Doctor relations
@@ -150,6 +220,7 @@ model Session {
   userId     String
   token      String    @unique
   refreshJti String? // id of the only refresh token currently valid for this session (rotation)
+  hospitalId String? // the hospital this staff session works in (chosen at sign-in, switchable)
   userAgent  String?
   ipAddress  String?
   expiresAt  DateTime
@@ -176,6 +247,7 @@ enum AuditActorType {
 
 model AuditEvent {
   id         String         @id @default(uuid())
+  hospitalId String? // tenant: the hospital this row belongs to (enforced centrally)
   actorId    String
   actorType  AuditActorType @default(USER)
   action     String // e.g. PATIENT_READ, ENCOUNTER_CREATE
@@ -194,6 +266,7 @@ model AuditEvent {
   @@index([resource, resourceId])
   @@index([requestId])
   @@index([timestamp])
+  @@index([hospitalId])
   @@map("audit_events")
 }
 
@@ -238,7 +311,8 @@ enum PatientStatus {
 
 model Patient {
   id                  String         @id @default(uuid())
-  organizationId      String
+  hospitalId          String         @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')"))
+  personId            String? // the human across hospitals (see Person)
   uhid                String         @unique // Canonical UHID e.g. UPUMS-2024-000001
   firstName           String
   middleName          String?
@@ -262,10 +336,9 @@ model Patient {
   deletedAt           DateTime?
 
   // Organization & Creator References
-  organization   HospitalOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  creator        User?                @relation("PatientCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  mergedInto     Patient?             @relation("PatientMergeHistory", fields: [mergedIntoPatientId], references: [id], onDelete: SetNull)
-  mergedChildren Patient[]            @relation("PatientMergeHistory")
+  creator        User?     @relation("PatientCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  mergedInto     Patient?  @relation("PatientMergeHistory", fields: [mergedIntoPatientId], references: [id], onDelete: SetNull)
+  mergedChildren Patient[] @relation("PatientMergeHistory")
 
   // Normalized Patient Components
   identifiers       PatientIdentifier[]
@@ -305,8 +378,10 @@ model Patient {
 
   // Linked User Accounts (for Patient Portal authentication)
   userAccounts User[]
+  Person       Person? @relation(fields: [personId], references: [id])
 
-  @@index([organizationId])
+  @@index([hospitalId])
+  @@index([personId])
   @@index([uhid])
   @@index([firstName, lastName])
   @@index([dateOfBirth])
@@ -332,6 +407,7 @@ enum IdentifierType {
 
 model PatientIdentifier {
   id               String         @id @default(uuid())
+  hospitalId       String         @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId        String
   type             IdentifierType
   value            String
@@ -342,9 +418,10 @@ model PatientIdentifier {
 
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
-  @@unique([type, value])
+  @@unique([hospitalId, type, value])
   @@index([patientId])
   @@index([type, value])
+  @@index([hospitalId])
   @@map("patient_identifiers")
 }
 
@@ -359,6 +436,7 @@ enum ContactType {
 
 model PatientContact {
   id         String      @id @default(uuid())
+  hospitalId String      @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId  String
   type       ContactType @default(PHONE)
   value      String // Phone or email
@@ -371,6 +449,7 @@ model PatientContact {
 
   @@index([patientId])
   @@index([value])
+  @@index([hospitalId])
   @@map("patient_contacts")
 }
 
@@ -385,6 +464,7 @@ enum AddressType {
 
 model PatientAddress {
   id           String      @id @default(uuid())
+  hospitalId   String      @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId    String
   type         AddressType @default(CURRENT)
   addressLine1 String
@@ -402,6 +482,7 @@ model PatientAddress {
 
   @@index([patientId])
   @@index([district, state])
+  @@index([hospitalId])
   @@map("patient_addresses")
 }
 
@@ -410,6 +491,7 @@ model PatientAddress {
 // ------------------------------------------------------------------------------
 model EmergencyContact {
   id             String   @id @default(uuid())
+  hospitalId     String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId      String
   name           String
   relationship   String // e.g. Spouse, Father, Mother, Sibling, Guardian
@@ -423,6 +505,7 @@ model EmergencyContact {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
   @@index([patientId])
+  @@index([hospitalId])
   @@map("emergency_contacts")
 }
 
@@ -440,6 +523,7 @@ enum PolicyType {
 
 model PatientInsurance {
   id              String     @id @default(uuid())
+  hospitalId      String     @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId       String
   policyNumber    String
   providerName    String // e.g. Ayushman Bharat - PMJAY
@@ -454,6 +538,7 @@ model PatientInsurance {
 
   @@index([patientId])
   @@index([policyNumber])
+  @@index([hospitalId])
   @@map("patient_insurances")
 }
 
@@ -483,6 +568,7 @@ enum AllergyStatus {
 
 model PatientAllergy {
   id           String          @id @default(uuid())
+  hospitalId   String          @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId    String
   allergen     String
   allergenType AllergenType    @default(DRUG)
@@ -497,6 +583,7 @@ model PatientAllergy {
 
   @@index([patientId])
   @@index([patientId, status])
+  @@index([hospitalId])
   @@map("patient_allergies")
 }
 
@@ -520,6 +607,7 @@ enum ConditionVerificationStatus {
 
 model PatientCondition {
   id                 String                      @id @default(uuid())
+  hospitalId         String                      @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId          String
   conditionCode      String? // ICD-10 e.g. E11.9
   conditionName      String // e.g. Type 2 Diabetes Mellitus
@@ -534,6 +622,7 @@ model PatientCondition {
 
   @@index([patientId])
   @@index([patientId, clinicalStatus])
+  @@index([hospitalId])
   @@map("patient_conditions")
 }
 
@@ -548,6 +637,7 @@ enum MedicationStatus {
 
 model PatientMedication {
   id           String           @id @default(uuid())
+  hospitalId   String           @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId    String
   drugName     String
   dosage       String?
@@ -565,6 +655,7 @@ model PatientMedication {
 
   @@index([patientId])
   @@index([patientId, status])
+  @@index([hospitalId])
   @@map("patient_medications")
 }
 
@@ -587,6 +678,7 @@ enum ConsentStatus {
 
 model PatientConsent {
   id           String        @id @default(uuid())
+  hospitalId   String        @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId    String
   consentType  ConsentType   @default(GENERAL_TREATMENT)
   status       ConsentStatus @default(GRANTED)
@@ -599,6 +691,7 @@ model PatientConsent {
 
   @@index([patientId])
   @@index([patientId, consentType])
+  @@index([hospitalId])
   @@map("patient_consents")
 }
 
@@ -634,6 +727,7 @@ enum EncounterPriority {
 
 model Encounter {
   id                String            @id @default(uuid())
+  hospitalId        String            @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   encounterNumber   String            @unique // e.g. ENC-2024-000001
   patientId         String
   type              EncounterType     @default(OPD)
@@ -663,6 +757,7 @@ model Encounter {
   @@index([department])
   @@index([startTime])
   @@index([deletedAt])
+  @@index([hospitalId])
   @@map("encounters")
 }
 
@@ -680,8 +775,8 @@ enum DepartmentType {
 
 model Department {
   id                 String         @id @default(uuid())
-  hospitalId         String         @default("UPUMS-MAIN")
-  code               String         @unique // e.g. GEN_MED, GEN_SURG, RADIO
+  hospitalId         String         @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')"))
+  code               String // e.g. GEN_MED, GEN_SURG, RADIO
   name               String
   type               DepartmentType @default(CLINICAL)
   description        String?
@@ -698,6 +793,7 @@ model Department {
   investigations InvestigationMaster[]
   procedures     ProcedureMaster[]
 
+  @@unique([hospitalId, code])
   @@index([hospitalId])
   @@index([type])
   @@index([isActive])
@@ -706,8 +802,9 @@ model Department {
 
 model Subdepartment {
   id           String   @id @default(uuid())
+  hospitalId   String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   departmentId String
-  code         String   @unique // e.g. NEPHRO, GASTRO
+  code         String // e.g. NEPHRO, GASTRO
   name         String
   description  String?
   isActive     Boolean  @default(true)
@@ -716,7 +813,9 @@ model Subdepartment {
 
   department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
 
+  @@unique([hospitalId, code])
   @@index([departmentId])
+  @@index([hospitalId])
   @@map("subdepartments")
 }
 
@@ -798,9 +897,9 @@ enum GenderAllowed {
 
 model Ward {
   id            String        @id @default(uuid())
-  hospitalId    String        @default("UPUMS-MAIN")
+  hospitalId    String        @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')"))
   departmentId  String
-  code          String        @unique // e.g. WARD-EMR, WARD-MMW
+  code          String // e.g. WARD-EMR, WARD-MMW
   name          String
   wardType      WardType      @default(GENERAL)
   floor         String?
@@ -815,6 +914,8 @@ model Ward {
   beds       Bed[]
   admissions Admission[]
 
+  @@unique([hospitalId, code])
+  @@index([hospitalId])
   @@index([departmentId])
   @@index([wardType])
   @@map("wards")
@@ -829,8 +930,9 @@ enum RoomType {
 
 model Room {
   id           String   @id @default(uuid())
+  hospitalId   String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   wardId       String
-  code         String   @unique // e.g. RM-101
+  code         String // e.g. RM-101
   name         String
   roomType     RoomType @default(GENERAL)
   maxOccupancy Int      @default(1)
@@ -841,7 +943,9 @@ model Room {
   ward Ward  @relation(fields: [wardId], references: [id], onDelete: Cascade)
   beds Bed[]
 
+  @@unique([hospitalId, code])
   @@index([wardId])
+  @@index([hospitalId])
   @@map("rooms")
 }
 
@@ -862,17 +966,18 @@ enum BedType {
 }
 
 model Bed {
-  id        String    @id @default(uuid())
-  wardId    String
-  roomId    String
-  code      String    @unique // e.g. BED-EMR-01
-  name      String
-  bedType   BedType   @default(STANDARD)
-  status    BedStatus @default(AVAILABLE)
-  dailyRate Decimal   @default(0.00) @db.Decimal(10, 2)
-  isActive  Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id         String    @id @default(uuid())
+  hospitalId String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  wardId     String
+  roomId     String
+  code       String // e.g. BED-EMR-01
+  name       String
+  bedType    BedType   @default(STANDARD)
+  status     BedStatus @default(AVAILABLE)
+  dailyRate  Decimal   @default(0.00) @db.Decimal(10, 2)
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   ward           Ward            @relation(fields: [wardId], references: [id], onDelete: Restrict)
   room           Room            @relation(fields: [roomId], references: [id], onDelete: Restrict)
@@ -880,9 +985,11 @@ model Bed {
   stays          BedStay[]
   emergencyCases EmergencyCase[] @relation("EmergencyCaseBed")
 
+  @@unique([hospitalId, code])
   @@index([wardId])
   @@index([roomId])
   @@index([status])
+  @@index([hospitalId])
   @@map("beds")
 }
 
@@ -1134,6 +1241,7 @@ enum AppointmentStatus {
 
 model Appointment {
   id                    String            @id @default(uuid())
+  hospitalId            String            @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   appointmentNumber     String            @unique // e.g. APT-2026-000001
   patientId             String
   doctorId              String // DoctorProfile.id
@@ -1165,12 +1273,14 @@ model Appointment {
   @@index([departmentId])
   @@index([appointmentDate])
   @@index([status])
+  @@index([hospitalId])
   @@map("appointments")
 }
 
 /// Weekly OPD timetable of a doctor. Times are facility-local "HH:MM".
 model DoctorSchedule {
   id              String   @id @default(uuid())
+  hospitalId      String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   doctorProfileId String
   dayOfWeek       Int // 0 = Sunday ... 6 = Saturday
   startTime       String // "09:00"
@@ -1184,12 +1294,14 @@ model DoctorSchedule {
   doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
 
   @@index([doctorProfileId, dayOfWeek])
+  @@index([hospitalId])
   @@map("doctor_schedules")
 }
 
 /// Days a doctor is unavailable (leave, conference). No new bookings are accepted.
 model DoctorLeave {
   id              String   @id @default(uuid())
+  hospitalId      String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   doctorProfileId String
   date            DateTime @db.Date
   reason          String?
@@ -1199,6 +1311,7 @@ model DoctorLeave {
   doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
 
   @@unique([doctorProfileId, date])
+  @@index([hospitalId])
   @@map("doctor_leaves")
 }
 
@@ -1220,6 +1333,7 @@ model OtpChallenge {
 
 model VitalSign {
   id                     String   @id @default(uuid())
+  hospitalId             String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId              String
   encounterId            String
   heartRate              Int? // bpm
@@ -1241,11 +1355,13 @@ model VitalSign {
   @@index([patientId])
   @@index([encounterId])
   @@index([recordedAt])
+  @@index([hospitalId])
   @@map("clinical_vitals")
 }
 
 model ClinicalNote {
   id          String   @id @default(uuid())
+  hospitalId  String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId   String
   encounterId String
   noteType    String // CHIEF_COMPLAINT, HISTORY, EXAMINATION, PROGRESS_NOTE, NURSING_NOTE
@@ -1262,11 +1378,13 @@ model ClinicalNote {
 
   @@index([patientId])
   @@index([encounterId])
+  @@index([hospitalId])
   @@map("clinical_notes")
 }
 
 model ClinicalDiagnosis {
   id             String   @id @default(uuid())
+  hospitalId     String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId      String
   encounterId    String
   icd10Code      String
@@ -1280,11 +1398,13 @@ model ClinicalDiagnosis {
 
   @@index([patientId])
   @@index([encounterId])
+  @@index([hospitalId])
   @@map("clinical_diagnoses")
 }
 
 model ClinicalPrescription {
   id                 String   @id @default(uuid())
+  hospitalId         String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   prescriptionNumber String   @unique // e.g. RX-2024-000001
   patientId          String
   encounterId        String
@@ -1299,11 +1419,13 @@ model ClinicalPrescription {
 
   @@index([patientId])
   @@index([encounterId])
+  @@index([hospitalId])
   @@map("clinical_prescriptions")
 }
 
 model PrescriptionItem {
   id             String    @id @default(uuid())
+  hospitalId     String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   prescriptionId String
   medicineId     String?
   medicineName   String
@@ -1320,11 +1442,13 @@ model PrescriptionItem {
   prescription ClinicalPrescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
 
   @@index([prescriptionId])
+  @@index([hospitalId])
   @@map("prescription_items")
 }
 
 model LabOrder {
   id           String    @id @default(uuid())
+  hospitalId   String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   orderNumber  String    @unique // e.g. LAB-2026-000001
   patientId    String
   encounterId  String
@@ -1344,11 +1468,13 @@ model LabOrder {
   @@index([patientId])
   @@index([encounterId])
   @@index([status, createdAt])
+  @@index([hospitalId])
   @@map("lab_orders")
 }
 
 model LabOrderItem {
   id              String      @id @default(uuid())
+  hospitalId      String      @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   labOrderId      String
   investigationId String?
   testName        String
@@ -1368,11 +1494,13 @@ model LabOrderItem {
 
   @@index([labOrderId])
   @@index([status])
+  @@index([hospitalId])
   @@map("lab_order_items")
 }
 
 model LabResult {
   id             String    @id @default(uuid())
+  hospitalId     String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   labOrderItemId String
   parameter      String
   value          String
@@ -1389,6 +1517,7 @@ model LabResult {
   item LabOrderItem @relation(fields: [labOrderItemId], references: [id], onDelete: Cascade)
 
   @@index([labOrderItemId])
+  @@index([hospitalId])
   @@map("lab_results")
 }
 
@@ -1413,6 +1542,7 @@ model InvestigationParameter {
 
 model RadiologyOrder {
   id                String    @id @default(uuid())
+  hospitalId        String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   orderNumber       String    @unique // e.g. RAD-2026-000001
   patientId         String
   encounterId       String
@@ -1445,24 +1575,27 @@ model RadiologyOrder {
   @@index([patientId])
   @@index([encounterId])
   @@index([status, createdAt])
+  @@index([hospitalId])
   @@map("radiology_orders")
 }
 
 /// In-app notification for a staff user or a patient (shown in the app; also sent as push).
 model Notification {
-  id        String    @id @default(uuid())
-  userId    String? // staff or patient app user
-  patientId String? // patient notifications survive app-account deletion/relinking
-  kind      String // APPOINTMENT_BOOKED, LAB_REPORT_READY, CRITICAL_LAB_RESULT, ...
-  title     String
-  body      String
-  data      Json?
-  readAt    DateTime?
-  pushedAt  DateTime?
-  createdAt DateTime  @default(now())
+  id         String    @id @default(uuid())
+  hospitalId String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  userId     String? // staff or patient app user
+  patientId  String? // patient notifications survive app-account deletion/relinking
+  kind       String // APPOINTMENT_BOOKED, LAB_REPORT_READY, CRITICAL_LAB_RESULT, ...
+  title      String
+  body       String
+  data       Json?
+  readAt     DateTime?
+  pushedAt   DateTime?
+  createdAt  DateTime  @default(now())
 
   @@index([userId, createdAt])
   @@index([patientId, createdAt])
+  @@index([hospitalId])
   @@map("notifications")
 }
 
@@ -1483,6 +1616,7 @@ model DevicePushToken {
 
 model PharmacyDispense {
   id             String         @id @default(uuid())
+  hospitalId     String         @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   dispenseNumber String         @unique // e.g. DSP-2026-000001
   prescriptionId String? // null for over-the-counter sales
   patientId      String
@@ -1497,11 +1631,13 @@ model PharmacyDispense {
 
   @@index([patientId])
   @@index([prescriptionId])
+  @@index([hospitalId])
   @@map("pharmacy_dispenses")
 }
 
 model DispenseItem {
   id                 String    @id @default(uuid())
+  hospitalId         String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   dispenseId         String
   medicineId         String?
   medicineName       String
@@ -1518,12 +1654,14 @@ model DispenseItem {
   batch    StockBatch?      @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@index([dispenseId])
+  @@index([hospitalId])
   @@map("dispense_items")
 }
 
 /// One batch of a medicine in the pharmacy store. Quantities are in dispensing units (tablet, vial, bottle).
 model StockBatch {
   id             String   @id @default(uuid())
+  hospitalId     String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   medicineId     String
   batchNumber    String
   expiryDate     DateTime @db.Date
@@ -1542,29 +1680,33 @@ model StockBatch {
 
   @@unique([medicineId, batchNumber])
   @@index([medicineId, expiryDate])
+  @@index([hospitalId])
   @@map("stock_batches")
 }
 
 /// Append-only stock ledger. quantity > 0 adds stock, < 0 removes it.
 model StockMovement {
-  id        String   @id @default(uuid())
-  batchId   String
-  type      String // RECEIPT, DISPENSE, RETURN, ADJUSTMENT, EXPIRY_WRITE_OFF
-  quantity  Int
-  balance   Int // batch quantity after this movement
-  reference String? // GRN / dispense number
-  reason    String?
-  userId    String
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  hospitalId String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  batchId    String
+  type       String // RECEIPT, DISPENSE, RETURN, ADJUSTMENT, EXPIRY_WRITE_OFF
+  quantity   Int
+  balance    Int // batch quantity after this movement
+  reference  String? // GRN / dispense number
+  reason     String?
+  userId     String
+  createdAt  DateTime @default(now())
 
   batch StockBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
   @@index([batchId, createdAt])
+  @@index([hospitalId])
   @@map("stock_movements")
 }
 
 model Admission {
   id                   String    @id @default(uuid())
+  hospitalId           String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   admissionNumber      String    @unique // e.g. ADM-2024-000001
   patientId            String
   encounterId          String    @unique // the IPD encounter that holds the inpatient record
@@ -1604,12 +1746,14 @@ model Admission {
   @@index([patientId])
   @@index([bedId])
   @@index([status])
+  @@index([hospitalId])
   @@map("inpatient_admissions")
 }
 
 /// One row per bed occupied during a stay; bed-day charges are computed from these.
 model BedStay {
   id          String    @id @default(uuid())
+  hospitalId  String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   admissionId String
   bedId       String
   wardId      String
@@ -1624,12 +1768,14 @@ model BedStay {
 
   @@index([admissionId])
   @@index([bedId])
+  @@index([hospitalId])
   @@map("bed_stays")
 }
 
 /// Advance paid during a stay; adjusted against the final bill at discharge.
 model AdmissionDeposit {
   id               String   @id @default(uuid())
+  hospitalId       String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   receiptNumber    String   @unique // DEP-2026-000001
   admissionId      String
   amount           Decimal  @db.Decimal(12, 2)
@@ -1643,11 +1789,13 @@ model AdmissionDeposit {
 
   @@index([admissionId])
   @@index([collectedAt])
+  @@index([hospitalId])
   @@map("admission_deposits")
 }
 
 model MedicationAdministration {
   id                 String    @id @default(uuid())
+  hospitalId         String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   prescriptionItemId String
   patientId          String
   nurseId            String
@@ -1663,12 +1811,14 @@ model MedicationAdministration {
   @@unique([prescriptionItemId, scheduledAt])
   @@index([patientId])
   @@index([prescriptionItemId])
+  @@index([hospitalId])
   @@map("medication_administrations")
 }
 
 /// One visit to the emergency department: arrival → triage → doctor → disposition.
 model EmergencyCase {
   id                     String    @id @default(uuid())
+  hospitalId             String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   caseNumber             String    @unique // ER-2026-000001
   encounterId            String    @unique
   patientId              String
@@ -1721,26 +1871,30 @@ model EmergencyCase {
   @@index([status])
   @@index([acuity])
   @@index([arrivalAt])
+  @@index([hospitalId])
   @@map("emergency_cases")
 }
 
 /// Timeline / audit trail of an emergency case (triage, re-triage, seen, resuscitation, MLC, disposition...).
 model EmergencyCaseEvent {
-  id      String   @id @default(uuid())
-  caseId  String
-  type    String
-  at      DateTime @default(now())
-  byId    String?
-  details Json?
+  id         String   @id @default(uuid())
+  hospitalId String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  caseId     String
+  type       String
+  at         DateTime @default(now())
+  byId       String?
+  details    Json?
 
   case EmergencyCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
   @@index([caseId, at])
+  @@index([hospitalId])
   @@map("emergency_case_events")
 }
 
 model DischargeSummary {
   id                       String    @id @default(uuid())
+  hospitalId               String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   summaryNumber            String    @unique // e.g. DCS-2024-000001
   encounterId              String    @unique
   patientId                String
@@ -1764,11 +1918,13 @@ model DischargeSummary {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([patientId])
+  @@index([hospitalId])
   @@map("discharge_summaries")
 }
 
 model Invoice {
   id                   String    @id @default(uuid())
+  hospitalId           String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   invoiceNumber        String    @unique // e.g. INV-2024-000001
   patientId            String
   encounterId          String?
@@ -1797,11 +1953,13 @@ model Invoice {
 
   @@index([patientId])
   @@index([status])
+  @@index([hospitalId])
   @@map("invoices")
 }
 
 model InvoiceItem {
   id          String  @id @default(uuid())
+  hospitalId  String  @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   invoiceId   String
   serviceName String
   tariffCode  String?
@@ -1817,11 +1975,13 @@ model InvoiceItem {
 
   @@unique([source, sourceRefId])
   @@index([invoiceId])
+  @@index([hospitalId])
   @@map("invoice_items")
 }
 
 model PaymentTransaction {
   id                   String   @id @default(uuid())
+  hospitalId           String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   receiptNumber        String   @unique // e.g. REC-2024-000001
   invoiceId            String
   amount               Decimal  @db.Decimal(12, 2)
@@ -1836,12 +1996,14 @@ model PaymentTransaction {
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId])
+  @@index([hospitalId])
   @@map("payment_transactions")
 }
 
 /// A payment link / checkout created with the online payment gateway for an invoice.
 model OnlinePaymentAttempt {
   id                String    @id @default(uuid())
+  hospitalId        String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   invoiceId         String
   provider          String // razorpay, mock
   providerLinkId    String    @unique
@@ -1856,6 +2018,7 @@ model OnlinePaymentAttempt {
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId])
+  @@index([hospitalId])
   @@map("online_payment_attempts")
 }
 
@@ -1874,7 +2037,8 @@ model AppSetting {
 
 model OperationTheatre {
   id          String   @id @default(uuid())
-  code        String   @unique // e.g. OT-1
+  hospitalId  String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  code        String // e.g. OT-1
   name        String
   isEmergency Boolean  @default(false)
   isActive    Boolean  @default(true)
@@ -1883,6 +2047,8 @@ model OperationTheatre {
 
   surgeries Surgery[]
 
+  @@unique([hospitalId, code])
+  @@index([hospitalId])
   @@map("operation_theatres")
 }
 
@@ -1890,6 +2056,7 @@ model OperationTheatre {
 /// SCHEDULED -> IN_THEATRE (wheeled in) -> IN_RECOVERY (out of theatre) -> COMPLETED; CANCELLED.
 model Surgery {
   id                 String   @id @default(uuid())
+  hospitalId         String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   surgeryNumber      String   @unique // SRG-2026-000001
   patientId          String
   admissionId        String
@@ -1965,21 +2132,24 @@ model Surgery {
   @@index([admissionId])
   @@index([patientId])
   @@index([status])
+  @@index([hospitalId])
   @@map("surgeries")
 }
 
 /// Append-only log: workflow steps and the intra-operative anaesthesia chart (vitals, drugs, fluids).
 model SurgeryEvent {
-  id        String   @id @default(uuid())
-  surgeryId String
-  type      String
-  at        DateTime @default(now())
-  byId      String?
-  details   Json?
+  id         String   @id @default(uuid())
+  hospitalId String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  surgeryId  String
+  type       String
+  at         DateTime @default(now())
+  byId       String?
+  details    Json?
 
   surgery Surgery @relation(fields: [surgeryId], references: [id], onDelete: Cascade)
 
   @@index([surgeryId, at])
+  @@index([hospitalId])
   @@map("surgery_events")
 }
 
@@ -1990,6 +2160,7 @@ model SurgeryEvent {
 /// Bedside observation (usually hourly in ICU). Never edited: wrong entries are voided with a reason.
 model IcuObservation {
   id              String    @id @default(uuid())
+  hospitalId      String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   admissionId     String
   patientId       String
   recordedAt      DateTime
@@ -2028,12 +2199,14 @@ model IcuObservation {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([admissionId, recordedAt])
+  @@index([hospitalId])
   @@map("icu_observations")
 }
 
 /// Intake / output chart entry (any inpatient).
 model FluidBalanceEntry {
   id           String    @id @default(uuid())
+  hospitalId   String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   admissionId  String
   patientId    String
   at           DateTime
@@ -2050,12 +2223,14 @@ model FluidBalanceEntry {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([admissionId, at])
+  @@index([hospitalId])
   @@map("fluid_balance_entries")
 }
 
 /// Lines, tubes and drains in place (for device-day counts and infection-prevention bundles).
 model PatientDevice {
   id            String    @id @default(uuid())
+  hospitalId    String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   admissionId   String
   patientId     String
   type          String // CENTRAL_LINE, ARTERIAL_LINE, PERIPHERAL_IV, URINARY_CATHETER, ENDOTRACHEAL_TUBE, TRACHEOSTOMY, NASOGASTRIC_TUBE, CHEST_DRAIN, SURGICAL_DRAIN
@@ -2071,6 +2246,7 @@ model PatientDevice {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([admissionId])
+  @@index([hospitalId])
   @@map("patient_devices")
 }
 
@@ -2082,6 +2258,7 @@ model PatientDevice {
 /// background worker with retries and exponential backoff. Rows are never deleted.
 model IntegrationMessage {
   id             String    @id @default(uuid())
+  hospitalId     String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   /// ABDM | PACS
   target         String
   /// e.g. ABDM_LINK_TOKEN, ABDM_LINK_CARE_CONTEXT, ABDM_SHARE_ACK, PACS_STUDY_LOOKUP
@@ -2109,12 +2286,14 @@ model IntegrationMessage {
   @@index([status, nextAttemptAt])
   @@index([target, createdAt])
   @@index([patientId])
+  @@index([hospitalId])
   @@map("integration_messages")
 }
 
 /// An ABHA OTP verification started at the desk (the ABDM transaction id is short-lived).
 model AbhaVerification {
   id         String   @id @default(uuid())
+  hospitalId String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId  String
   /// abha-number
   loginHint  String
@@ -2133,23 +2312,27 @@ model AbhaVerification {
   updatedAt  DateTime @updatedAt
 
   @@index([patientId])
+  @@index([hospitalId])
   @@map("abha_verifications")
 }
 
 /// Link token issued by ABDM for a patient's ABHA address (needed to link care contexts).
 model AbdmLinkToken {
-  abhaAddress String   @id
+  hospitalId  String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // each hospital (HIP) holds its own linking token for an ABHA address
+  abhaAddress String
   token       String
   expiresAt   DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@id([hospitalId, abhaAddress])
   @@map("abdm_link_tokens")
 }
 
 /// A visit, stay or report made discoverable to the patient's ABHA (HIP care context).
 model AbdmCareContext {
   id              String    @id @default(uuid())
+  hospitalId      String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   patientId       String
   abhaAddress     String
   /// Our reference: encounter, admission, lab order or imaging order id
@@ -2167,6 +2350,7 @@ model AbdmCareContext {
   patient Patient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
   @@index([patientId])
+  @@index([hospitalId])
   @@map("abdm_care_contexts")
 }
 
@@ -2174,6 +2358,7 @@ model AbdmCareContext {
 /// the desk sees it in a queue with a token number.
 model AbdmShareRequest {
   id          String    @id @default(uuid())
+  hospitalId  String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   requestId   String    @unique
   counterCode String?
   abhaNumber  String?
@@ -2193,14 +2378,16 @@ model AbdmShareRequest {
   handledAt   DateTime?
   createdAt   DateTime  @default(now())
 
-  @@unique([tokenDate, tokenNumber])
+  @@unique([hospitalId, tokenDate, tokenNumber])
   @@index([status, createdAt])
+  @@index([hospitalId])
   @@map("abdm_share_requests")
 }
 
 /// ABDM user-initiated linking (M2): a patient's PHR app discovered records here and asked to link them.
 model AbdmLinkRequest {
   id            String    @id @default(uuid())
+  hospitalId    String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   /// Gateway transaction id (discover -> init -> confirm)
   transactionId String    @unique
   abhaAddress   String
@@ -2220,12 +2407,14 @@ model AbdmLinkRequest {
   updatedAt     DateTime  @updatedAt
 
   @@index([abhaAddress])
+  @@index([hospitalId])
   @@map("abdm_link_requests")
 }
 
 /// A consent artefact. role HIP: a patient let someone read our records. role HIU: we may read another facility's.
 model AbdmConsent {
   id               String    @id @default(uuid())
+  hospitalId       String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   role             String
   consentId        String
   /// HIU only: the consent request it answers
@@ -2259,12 +2448,14 @@ model AbdmConsent {
 
   @@unique([role, consentId])
   @@index([patientId])
+  @@index([hospitalId])
   @@map("abdm_consents")
 }
 
 /// HIU (M3): a doctor's request to read a patient's records held elsewhere.
 model AbdmConsentRequest {
   id               String   @id @default(uuid())
+  hospitalId       String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   /// REQUEST-ID we sent; on-init quotes it back
   requestId        String   @unique
   consentRequestId String?  @unique
@@ -2289,12 +2480,14 @@ model AbdmConsentRequest {
   updatedAt        DateTime @updatedAt
 
   @@index([patientId, createdAt])
+  @@index([hospitalId])
   @@map("abdm_consent_requests")
 }
 
 /// HIU (M3): one decrypted FHIR document received from another facility.
 model AbdmHealthRecord {
   id                   String   @id @default(uuid())
+  hospitalId           String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   consentRowId         String
   transactionId        String
   careContextReference String
@@ -2308,6 +2501,7 @@ model AbdmHealthRecord {
 
   @@unique([transactionId, careContextReference])
   @@index([consentRowId])
+  @@index([hospitalId])
   @@map("abdm_health_records")
 }
 
@@ -2315,35 +2509,37 @@ model AbdmHealthRecord {
 /// Aadhaar number or ABHA address (ABDM M1). Short-lived: the X-token and profile are cleared
 /// when the session ends or expires.
 model AbhaSession {
-  id              String    @id @default(uuid())
+  id             String    @id @default(uuid())
+  hospitalId     String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   /// CREATE | FIND_MOBILE | LOGIN_AADHAAR | LOGIN_ADDRESS
-  flow            String
+  flow           String
   /// OTP_SENT, SELECT_ACCOUNT, MOBILE_OTP_SENT, NEEDS_ADDRESS, VERIFIED, LINKED, FAILED, EXPIRED
-  step            String
-  userId          String
+  step           String
+  userId         String
   /// Patient the desk started from, if any (else the profile fills a new registration).
-  patientId       String?
-  txnId           String
+  patientId      String?
+  txnId          String
   /// abdm | aadhaar
-  otpSystem       String
-  maskedId        String
+  otpSystem      String
+  maskedId       String
   /// The identifier encrypted with ABDM's public key, kept only to resend the OTP. We cannot read it back.
-  loginRef        String?
-  otpSentAt       DateTime
-  resends         Int       @default(0)
-  attempts        Int       @default(0)
+  loginRef       String?
+  otpSentAt      DateTime
+  resends        Int       @default(0)
+  attempts       Int       @default(0)
   /// Search results, chosen account, communication mobile, profile and suggestions.
-  data            Json?
-  xToken          String?
-  tokenExpiresAt  DateTime?
+  data           Json?
+  xToken         String?
+  tokenExpiresAt DateTime?
   /// sha256 of the consent text the patient agreed to (ABHA creation), and when.
-  consentHash     String?
-  consentAt       DateTime?
-  expiresAt       DateTime
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  consentHash    String?
+  consentAt      DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@index([userId, createdAt])
+  @@index([hospitalId])
   @@map("abha_sessions")
 }
 
@@ -2351,6 +2547,7 @@ model AbhaSession {
 /// init/confirm, profile share). The callback fills in the result; the app polls for it.
 model PhrGatewayRequest {
   id          String   @id @default(uuid())
+  hospitalId  String   @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
   /// REQUEST-ID we sent; the callback quotes it back
   requestId   String   @unique
   /// DISCOVER, LINK_INIT, LINK_CONFIRM, SHARE
@@ -2366,31 +2563,34 @@ model PhrGatewayRequest {
   updatedAt   DateTime @updatedAt
 
   @@index([patientId, createdAt])
+  @@index([hospitalId])
   @@map("phr_gateway_requests")
 }
 
 /// HIU / health locker subscriptions this hospital raised for a patient's ABHA address (P3/P4):
 /// ABDM tells us when care contexts are linked (LINK) or have new data (DATA).
 model AbdmSubscription {
-  id                    String   @id @default(uuid())
-  requestId             String   @unique
-  subscriptionRequestId String?  @unique
-  subscriptionId        String?  @unique
+  id                    String    @id @default(uuid())
+  hospitalId            String    @default(dbgenerated("NULLIF(current_setting('app.hospital_id', true), '')")) // tenant: the hospital this row belongs to (enforced centrally)
+  requestId             String    @unique
+  subscriptionRequestId String?   @unique
+  subscriptionId        String?   @unique
   patientId             String
   abhaAddress           String
-  categories            String[] @default([])
-  hiTypes               String[] @default([])
+  categories            String[]  @default([])
+  hiTypes               String[]  @default([])
   dateFrom              DateTime
   dateTo                DateTime
   /// SENDING, REQUESTED, GRANTED, DENIED, EXPIRED, REVOKED, ERROR
-  status                String   @default("SENDING")
+  status                String    @default("SENDING")
   sources               Json?
-  events                Int      @default(0)
+  events                Int       @default(0)
   lastEventAt           DateTime?
   lastError             String?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([patientId])
+  @@index([hospitalId])
   @@map("abdm_subscriptions")
 }

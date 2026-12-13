@@ -9,6 +9,7 @@
  * Every reply to the gateway goes through the outbox, so a gateway outage is retried.
  */
 import { createHash, randomInt, timingSafeEqual, randomUUID } from 'node:crypto';
+import { abdmIds } from '../../../services/hospital-settings.js';
 import { prisma, Prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import type { AuthContext } from '@chikitsaalye/types';
@@ -72,7 +73,7 @@ interface DiscoverBody {
 async function findPatientForDiscovery(pt: NonNullable<DiscoverBody['patient']>) {
   const abhaAddress = String(pt.id ?? '').trim();
   const byAbha = abhaAddress
-    ? await prisma.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_ADDRESS', value: abhaAddress } }, select: { patientId: true } })
+    ? await prisma.patientIdentifier.findFirst({ where: { type: 'ABHA_ADDRESS', value: abhaAddress }, select: { patientId: true } })
     : null;
   if (byAbha) return { patientId: byAbha.patientId, matchedBy: 'ABHA_ADDRESS' };
 
@@ -82,7 +83,7 @@ async function findPatientForDiscovery(pt: NonNullable<DiscoverBody['patient']>)
     const d = abhaNumber.replace(/\D/g, '');
     if (d.length === 14) {
       const v = `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 10)}-${d.slice(10)}`;
-      const hit = await prisma.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_NUMBER', value: v } }, select: { patientId: true } });
+      const hit = await prisma.patientIdentifier.findFirst({ where: { type: 'ABHA_NUMBER', value: v }, select: { patientId: true } });
       if (hit) return { patientId: hit.patientId, matchedBy: 'ABHA_NUMBER' };
     }
   }
@@ -235,7 +236,7 @@ export async function onLinkConfirm(requestId: string | undefined, body: { confi
     }
     // The patient proved control of the registered mobile and ABDM vouches for the ABHA
     // address: remember it, unless it already belongs to another record.
-    const taken = await tx.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_ADDRESS', value: lr.abhaAddress } } });
+    const taken = await tx.patientIdentifier.findFirst({ where: { type: 'ABHA_ADDRESS', value: lr.abhaAddress } });
     const mine = await tx.patientIdentifier.findFirst({ where: { patientId: p.id, type: 'ABHA_ADDRESS' } });
     if (!taken && !mine) await tx.patientIdentifier.create({ data: { patientId: p.id, type: 'ABHA_ADDRESS', value: lr.abhaAddress, issuingAuthority: 'ABDM', isPrimary: false } });
     await tx.abdmLinkRequest.update({ where: { id: lr.id }, data: { status: 'LINKED', otpHash: null } });
@@ -265,7 +266,7 @@ const asDate = (v: string | undefined) => {
 
 export async function storeConsent(role: 'HIP' | 'HIU', status: string, consentId: string, detail: ConsentDetail | undefined, signature: string | undefined, extra: Partial<Prisma.AbdmConsentUncheckedCreateInput> = {}) {
   const abhaAddress = detail?.patient?.id ?? '';
-  const ident = abhaAddress ? await prisma.patientIdentifier.findUnique({ where: { type_value: { type: 'ABHA_ADDRESS', value: abhaAddress } }, select: { patientId: true } }) : null;
+  const ident = abhaAddress ? await prisma.patientIdentifier.findFirst({ where: { type: 'ABHA_ADDRESS', value: abhaAddress }, select: { patientId: true } }) : null;
   const fields = detail
     ? {
         abhaAddress,
@@ -515,7 +516,7 @@ registerHandler('ABDM_CONTEXT_NOTIFY', async (payload: { careContextId: string }
 registerHandler('ABDM_DEEPLINK_SMS', async (payload: { phone: string }, message) => {
   const requestId = randomUUID();
   await setCorrelation(message.id, requestId);
-  await gatewayPost('/hip/v3/link/patient/links/sms/notify2', { notification: { phoneNo: payload.phone, hip: { name: env.ABDM_HIP_NAME ?? 'Hospital', id: hipId() } } }, {}, requestId);
+  await gatewayPost('/hip/v3/link/patient/links/sms/notify2', { notification: { phoneNo: payload.phone, hip: { name: abdmIds().hipName || 'Hospital', id: hipId() } } }, {}, requestId);
   return { status: 'AWAITING_CALLBACK', correlationId: requestId };
 });
 

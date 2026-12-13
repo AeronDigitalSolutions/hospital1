@@ -153,9 +153,24 @@ export interface AuthContext {
   status: UserStatus;
   department?: string | null;
   organizationId: string;
+  /** The hospital this request works in: every tenant query is scoped to it. */
+  hospitalId: string;
   patientId?: string | null;
+  /** Patient app accounts: the Person (one per human) whose hospital registrations this account can use. */
+  personId?: string | null;
   sessionId?: string;
   requestId: string;
+}
+
+/** A hospital as shown in pickers (staff sign-in, patient "My hospitals"). */
+export interface HospitalSummary {
+  id: string;
+  code: string;
+  name: string;
+  shortName?: string | null;
+  city?: string | null;
+  logoUrl?: string | null;
+  isDefault?: boolean;
 }
 
 export interface Session {
@@ -181,4 +196,8 @@ export interface LoginResult {
     department?: string | null;
   };
   tokens: AuthTokens;
+  /** The hospital this session works in. */
+  hospital?: HospitalSummary;
+  /** Every hospital the account may work in; more than one means the client should offer a choice. */
+  hospitals?: HospitalSummary[];
 }

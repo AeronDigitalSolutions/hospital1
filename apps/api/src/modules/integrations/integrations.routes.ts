@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { abdmIds } from '../../services/hospital-settings.js';
 import { prisma, Prisma } from '@chikitsaalye/database';
 import { env } from '@chikitsaalye/config';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
@@ -76,8 +77,8 @@ integrationsRouter.get(
       abdm: {
         enabled: abdmEnabled(),
         mode: env.ABDM_MODE,
-        hipId: env.ABDM_HIP_ID ?? null,
-        hipName: env.ABDM_HIP_NAME ?? null,
+        hipId: abdmIds().hipId || null,
+        hipName: abdmIds().hipName || null,
         cmId: env.ABDM_CM_ID,
         gatewayHost: host(env.ABDM_GATEWAY_URL),
         abhaHost: host(env.ABDM_ABHA_URL),

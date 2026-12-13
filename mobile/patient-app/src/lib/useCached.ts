@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { api, isOffline } from './api';
 import { readCache } from './cache';
+import { useHospitalId } from './hospital';
 
 export interface Cached<T> {
   data: T | null;
@@ -28,6 +29,8 @@ export function useCached<T>(
   opts: { fetcher?: (path: string, cacheKey: string) => Promise<T>; keyPrefix?: string; refreshOnFocus?: boolean } = {}
 ): Cached<T> {
   const key = path ? `${opts.keyPrefix ?? 'me'}:${path}` : null;
+  // Switching hospital shows that hospital's copy: same key, different saved answer and server reply.
+  const hospital = useHospitalId();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
@@ -36,15 +39,18 @@ export function useCached<T>(
   const fetcherRef = useRef(opts.fetcher);
   fetcherRef.current = opts.fetcher;
   const current = useRef(key);
-  current.current = key;
+  // An answer that arrives after a switch of hospital is for the old one and is dropped.
+  const token = key ? `${hospital ?? ''}|${key}` : null;
+  current.current = token;
   const hasData = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!path || !key) return;
     const k = key;
+    const t = token;
     if (!hasData.current) {
       const saved = await readCache<T>(k);
-      if (saved && current.current === k) {
+      if (saved && current.current === t) {
         hasData.current = true;
         setData(saved.data);
         setSavedAt(saved.savedAt);
@@ -53,20 +59,20 @@ export function useCached<T>(
     }
     try {
       const fresh = fetcherRef.current ? await fetcherRef.current(path, k) : await api<T>(path, { cacheKey: k });
-      if (current.current !== k) return;
+      if (current.current !== t) return;
       hasData.current = true;
       setData(fresh);
       setSavedAt(Date.now());
       setOffline(false);
       setError(null);
     } catch (e) {
-      if (current.current !== k) return;
+      if (current.current !== t) return;
       if (hasData.current && isOffline(e)) setOffline(true);
       else if (!hasData.current || !isOffline(e)) setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
     } finally {
-      if (current.current === k) setLoading(false);
+      if (current.current === t) setLoading(false);
     }
-  }, [path, key]);
+  }, [path, key, token]);
 
   useEffect(() => {
     hasData.current = false;
@@ -75,7 +81,7 @@ export function useCached<T>(
     setOffline(false);
     setSavedAt(null);
     setLoading(Boolean(path));
-  }, [key, path]);
+  }, [key, path, hospital]);
 
   useFocusEffect(
     useCallback(() => {

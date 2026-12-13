@@ -6,6 +6,8 @@ export const loginSchema = z.object({
   usernameOrEmail: z.string().min(3, 'Username or email must be at least 3 characters'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   department: z.string().optional(),
+  /** Optional: the hospital to work in (id or code). Defaults to the account's default hospital. */
+  hospitalId: z.string().min(1).max(64).optional(),
 });
 
 export const refreshTokenSchema = z.object({
