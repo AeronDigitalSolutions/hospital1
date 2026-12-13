@@ -353,6 +353,7 @@ export class IpdService {
   async cancel(id: string, reason: string, auth?: AuthContext) {
     const a = await this.active(id);
     if (a.deposits.length) throw new ConflictError('Deposits have been collected on this admission; discharge it instead');
+    if (await prisma.surgery.count({ where: { admissionId: a.id, status: { not: 'CANCELLED' } } })) throw new ConflictError('An operation is booked on this admission; cancel it first');
     const charges = await billingService.unbilledCharges(a.patientId, { encounterId: a.encounterId });
     if (charges.length) throw new ConflictError('Orders or medicines are already recorded on this admission; discharge it instead');
     if (Date.now() - a.admissionDate.getTime() > 24 * HOUR) throw new ConflictError('Admissions older than 24 hours cannot be cancelled');
@@ -445,7 +446,7 @@ export class IpdService {
   async notes(id: string) {
     const a = await this.load(id);
     const rows = await prisma.clinicalNote.findMany({
-      where: { encounterId: a.encounterId, noteType: { in: ['PROGRESS_NOTE', 'NURSING_NOTE'] } },
+      where: { encounterId: a.encounterId, noteType: { in: ['PROGRESS_NOTE', 'NURSING_NOTE', 'OPERATIVE_NOTE'] } },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
@@ -645,9 +646,18 @@ export class IpdService {
     return this.getSummary(a.id);
   }
 
+  /** A patient cannot be discharged with an operation booked or in progress. */
+  private async assertNoOpenSurgery(admissionId: string) {
+    const open = await prisma.surgery.findFirst({ where: { admissionId, status: { in: ['SCHEDULED', 'IN_THEATRE', 'IN_RECOVERY'] } } });
+    if (!open) return;
+    if (open.status === 'SCHEDULED') throw new ConflictError(`Operation ${open.surgeryNumber} is still booked; cancel it before discharge`);
+    throw new ConflictError(`The patient is ${open.status === 'IN_THEATRE' ? 'in theatre' : 'in recovery'} (${open.surgeryNumber})`);
+  }
+
   /** Doctor's decision to discharge: needs a summary. Billing then prepares the final bill. */
   async initiateDischarge(id: string, dischargeType: string, auth?: AuthContext) {
     const a = await this.active(id);
+    await this.assertNoOpenSurgery(a.id);
     const s = await prisma.dischargeSummary.findUnique({ where: { encounterId: a.encounterId } });
     if (!s) throw new ValidationError('Write the discharge summary before initiating discharge');
     const res = await prisma.admission.updateMany({
@@ -755,6 +765,7 @@ export class IpdService {
       await tx.bed.update({ where: { id: a.bedId }, data: { status: 'CLEANING' } });
       await tx.encounter.update({ where: { id: a.encounterId }, data: { status: 'COMPLETED', endTime: now, updatedById: auth?.userId } });
       await tx.clinicalPrescription.updateMany({ where: { encounterId: a.encounterId, status: 'ACTIVE' }, data: { status: 'COMPLETED' } });
+      await tx.patientDevice.updateMany({ where: { admissionId: a.id, removedAt: null }, data: { removedAt: now, removedById: auth?.userId, removalReason: 'Discharged' } });
       await tx.dischargeSummary.update({ where: { encounterId: a.encounterId }, data: { status: 'FINAL', dischargeDate: now, authorizedAt: now } });
     });
     await auditService.logEvent({ actor: actor(auth), action: 'PATIENT_DISCHARGED', resource: 'Admission', resourceId: a.id, requestId: reqId(auth), metadata: { dischargeType: a.dischargeType, creditApproved: Boolean(a.creditApprovedById) } });

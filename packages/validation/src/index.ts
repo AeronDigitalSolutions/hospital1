@@ -9,3 +9,5 @@ export * from './operations.js';
 export * from './opd.js';
 export * from './ipd.js';
 export * from './emergency.js';
+export * from './ot.js';
+export * from './icu.js';

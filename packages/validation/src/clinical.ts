@@ -146,18 +146,6 @@ export const medicationAdministrationSchema = z.object({
 
 export type MedicationAdministrationInput = z.infer<typeof medicationAdministrationSchema>;
 
-export const operationBookingSchema = z.object({
-  patientId: z.string().uuid(),
-  encounterId: z.string().uuid(),
-  surgeonId: z.string().min(1),
-  procedureName: z.string().min(2),
-  scheduledDate: z.string().min(1),
-  otRoom: z.string().min(1),
-  anaesthesiaType: z.enum(['GENERAL', 'SPINAL', 'LOCAL', 'SEDATION']).default('GENERAL'),
-});
-
-export type OperationBookingInput = z.infer<typeof operationBookingSchema>;
-
 export const dischargeSummarySchema = z.object({
   encounterId: z.string().uuid(),
   patientId: z.string().uuid(),

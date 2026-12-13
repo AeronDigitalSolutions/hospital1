@@ -96,6 +96,8 @@ async function nextNumber(tx: Prisma.TransactionClient, seq: 'invoice_number_seq
  */
 /** Catalogue service whose tariff prices the emergency evaluation charge. */
 export const ER_SERVICE_ID = 'srv-emr-tri';
+/** Catalogue service whose tariff prices anaesthesia for an operation (not charged for local anaesthesia). */
+export const ANAESTHESIA_SERVICE_ID = 'srv-ot-anaes';
 
 async function tariffForService(serviceId: string) {
   return tariffWhere({ serviceId });
@@ -106,7 +108,7 @@ async function tariffFor(investigationId: string | null) {
   return tariffWhere({ investigationId });
 }
 
-async function tariffWhere(link: { investigationId?: string; serviceId?: string }) {
+async function tariffWhere(link: { investigationId?: string; serviceId?: string; procedureId?: string }) {
   const now = new Date();
   const rows = await prisma.tariffMaster.findMany({
     where: { ...link, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] },
@@ -205,6 +207,40 @@ export class BillingService {
           sourceRefId: `ER:${c.id}`,
           description: `Emergency evaluation (${c.caseNumber})`,
           date: c.arrivalAt.toISOString().slice(0, 10),
+          unitPrice: t?.standardPrice ?? 0,
+          schemePrice: t?.schemePrice ?? null,
+          quantity: 1,
+          tariffCode: t?.code ?? null,
+          priced: Boolean(t),
+        });
+      }
+    }
+
+    // Operations: the procedure at its tariff, plus anaesthesia, once the patient has left theatre.
+    const surgeries = await prisma.surgery.findMany({ where: { patientId, outOfRoomAt: { not: null }, status: { not: 'CANCELLED' }, ...encWhere } });
+    for (const sg of surgeries) {
+      const day = sg.outOfRoomAt!.toISOString().slice(0, 10);
+      if (!billed.has(`SERVICE:OT:${sg.id}`)) {
+        const t = await tariffWhere({ procedureId: sg.procedureId });
+        charges.push({
+          source: 'SERVICE',
+          sourceRefId: `OT:${sg.id}`,
+          description: `Surgery: ${sg.procedureName}${sg.side !== 'NA' ? ` (${sg.side.toLowerCase()})` : ''} (${sg.surgeryNumber})`,
+          date: day,
+          unitPrice: t?.standardPrice ?? 0,
+          schemePrice: t?.schemePrice ?? null,
+          quantity: 1,
+          tariffCode: t?.code ?? null,
+          priced: Boolean(t),
+        });
+      }
+      if (sg.anaesthesiaType && sg.anaesthesiaType !== 'LOCAL' && !billed.has(`SERVICE:ANAES:${sg.id}`)) {
+        const t = await tariffForService(ANAESTHESIA_SERVICE_ID);
+        charges.push({
+          source: 'SERVICE',
+          sourceRefId: `ANAES:${sg.id}`,
+          description: `Anaesthesia — ${sg.anaesthesiaType.replace('_', ' ').toLowerCase()} (${sg.surgeryNumber})`,
+          date: day,
           unitPrice: t?.standardPrice ?? 0,
           schemePrice: t?.schemePrice ?? null,
           quantity: 1,

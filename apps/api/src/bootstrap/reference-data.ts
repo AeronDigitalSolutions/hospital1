@@ -74,6 +74,12 @@ const PERMISSION_UPGRADES: Array<{ key: string; role: string; permissions: strin
   // Emergency: the desk registers arrivals (including unknown patients); admin oversight.
   { key: 'perm-upgrade:2026-12-er-desk', role: SYSTEM_ROLES.REGISTRATION_DESK, permissions: [SYSTEM_PERMISSIONS.EMERGENCY_ACCESS] },
   { key: 'perm-upgrade:2026-12-er-admin', role: SYSTEM_ROLES.HOSPITAL_ADMIN, permissions: [SYSTEM_PERMISSIONS.EMERGENCY_ACCESS] },
+  // Operation theatre and ICU: clinicians work in both; OT / ICU staff read the inpatient chart.
+  { key: 'perm-upgrade:2026-12-ot-icu-doctor', role: SYSTEM_ROLES.DOCTOR, permissions: [SYSTEM_PERMISSIONS.OT_ACCESS, SYSTEM_PERMISSIONS.ICU_ACCESS] },
+  { key: 'perm-upgrade:2026-12-ot-icu-nurse', role: SYSTEM_ROLES.NURSE, permissions: [SYSTEM_PERMISSIONS.OT_ACCESS, SYSTEM_PERMISSIONS.ICU_ACCESS] },
+  { key: 'perm-upgrade:2026-12-ot-icu-admin', role: SYSTEM_ROLES.HOSPITAL_ADMIN, permissions: [SYSTEM_PERMISSIONS.OT_ACCESS, SYSTEM_PERMISSIONS.ICU_ACCESS] },
+  { key: 'perm-upgrade:2026-12-ot-staff-ipd', role: SYSTEM_ROLES.OT_STAFF, permissions: [SYSTEM_PERMISSIONS.IPD_ACCESS] },
+  { key: 'perm-upgrade:2026-12-icu-staff-nursing', role: SYSTEM_ROLES.ICU_STAFF, permissions: [SYSTEM_PERMISSIONS.IPD_ACCESS, SYSTEM_PERMISSIONS.NURSING_ACCESS] },
   { key: 'perm-upgrade:2026-12-pharmacy-counter', role: SYSTEM_ROLES.PHARMACIST, permissions: [SYSTEM_PERMISSIONS.BILLING_READ, SYSTEM_PERMISSIONS.BILLING_COLLECT] },
 ];
 
@@ -96,6 +102,16 @@ async function applyPermissionUpgrades() {
 /** Inserts the default UPUMS master catalogue (departments, wards, beds, tariffs...) if missing. */
 export async function ensureMasterCatalogue(): Promise<void> {
   await masterDataService.seedDefaults();
+
+  // Operation theatres (the emergency theatre takes unplanned cases round the clock).
+  await prisma.operationTheatre.createMany({
+    data: [
+      { id: 'ot-1', code: 'OT-1', name: 'OT 1 — General Surgery' },
+      { id: 'ot-2', code: 'OT-2', name: 'OT 2 — Orthopaedics' },
+      { id: 'ot-3', code: 'OT-3', name: 'OT 3 — Emergency', isEmergency: true },
+    ],
+    skipDuplicates: true,
+  });
 
   // Result templates (parameters, units, adult reference and critical limits) for seeded lab tests.
   // These are common adult defaults: the laboratory must review and adjust them to its own

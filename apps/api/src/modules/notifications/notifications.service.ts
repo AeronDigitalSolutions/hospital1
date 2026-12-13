@@ -11,7 +11,9 @@ export type NotificationKind =
   | 'CONSULTATION_COMPLETED'
   | 'ADMITTED'
   | 'DISCHARGED'
-  | 'EMERGENCY_VISIT';
+  | 'EMERGENCY_VISIT'
+  | 'OT_SCHEDULED'
+  | 'ICU_ALERT';
 
 interface NotifyInput {
   kind: NotificationKind;
