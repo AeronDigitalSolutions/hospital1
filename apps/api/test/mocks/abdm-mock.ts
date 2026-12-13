@@ -6,6 +6,7 @@
  */
 import http from 'node:http';
 import { constants, createSign, generateKeyPairSync, privateDecrypt, randomUUID } from 'node:crypto';
+import { createPhrMock } from './abdm-phr-mock.js';
 
 export interface MockAccount {
   abhaNumber: string;
@@ -74,6 +75,8 @@ export interface AbdmMock {
   sendShare(account: MockAccount, opts?: { requestId?: string; counter?: string; hipId?: string; token?: string }): Promise<number>;
   waitFor(pred: () => boolean, ms?: number): Promise<void>;
   close(): Promise<void>;
+  /** PHR-app side (P1-P4): ABHA address users, links, subscriptions, lockers. */
+  phr: ReturnType<typeof createPhrMock>;
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -218,7 +221,9 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
       await Promise.allSettled([...pending]);
       await new Promise<void>((r) => server.close(() => r()));
     },
+    phr: undefined as unknown as ReturnType<typeof createPhrMock>,
   };
+  mock.phr = createPhrMock(mock, accounts, opts.hipId ?? 'UPUMS-TEST-HIP');
 
   function callback(path: string, body: unknown): Promise<unknown> | undefined {
     if (mock.holdCallbacks || !bridge) return;
@@ -300,6 +305,8 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
         return true;
       };
 
+      // PHR app (P1-P4)
+      if (mock.phr.handle({ req, res, path, url, body, send, authed, sendPng: () => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(MOCK_CARD_PNG); }, decrypt, callback })) return;
       // --- Gateway ---
       if (path === '/gateway/gateway/v3/sessions' && req.method === 'POST') {
         if (body?.clientId !== MOCK_CLIENT.id || body?.clientSecret !== MOCK_CLIENT.secret) return send(401, { code: 'ABDM-1001', message: 'Invalid client credentials' });

@@ -43,7 +43,7 @@ const config: ExpoConfig = {
       backgroundImage: './assets/android-icon-background.png',
       monochromeImage: './assets/android-icon-monochrome.png',
     },
-    // The app needs no device permissions; block ones libraries might add implicitly.
+    // Only the camera is used (Scan & Share QR); block permissions libraries might add implicitly.
     blockedPermissions: [
       'android.permission.SYSTEM_ALERT_WINDOW',
       'android.permission.READ_EXTERNAL_STORAGE',
@@ -57,6 +57,14 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-secure-store',
     'expo-font',
+    [
+      'expo-camera',
+      {
+        cameraPermission: 'The camera is used only to scan a hospital’s Scan & Share QR code.',
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
     ['expo-notifications', { color: '#0B5CAD' }],
     [
       'expo-splash-screen',

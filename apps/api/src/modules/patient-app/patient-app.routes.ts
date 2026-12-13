@@ -30,6 +30,7 @@ import { appointmentsService } from '../appointments/appointments.service.js';
 import { opdService } from '../opd/opd.service.js';
 import { patientsService } from '../patients/patients.service.js';
 import { localDate, dateOnly } from '../../lib/facility-time.js';
+import { phrRouter } from '../integrations/abdm/phr.routes.js';
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
@@ -73,6 +74,9 @@ meRouter.use(authenticate(), (req, _res, next) => {
 });
 
 const pid = (req: Request) => req.auth!.patientId as string;
+
+// ABDM PHR (P1-P4): ABHA address sign-in, linking, consents, subscriptions, lockers
+meRouter.use('/abha', phrRouter);
 
 meRouter.get('/profile', wrap(async (req, res) => {
   const p = await patientsService.getPatientById(pid(req), req.auth);

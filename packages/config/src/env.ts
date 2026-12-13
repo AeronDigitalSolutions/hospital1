@@ -163,6 +163,8 @@ const envSchema = z
     /** Id used when this hospital requests records as a Health Information User (HIU). Defaults to ABDM_HIP_ID. */
     ABDM_HIU_ID: z.string().optional(),
     /** Health Facility / Professional Registry API base (sandbox by default). */
+    /** Health locker id (P4, X-LOCKER-ID) when the patient app sets up this hospital as their locker. Defaults to ABDM_HIU_ID. */
+    ABDM_LOCKER_ID: z.string().optional(),
     ABDM_FACILITY_URL: z.string().url().default('https://apihspsbx.abdm.gov.in/v4/int'),
     /**
      * Set to true only on a separate, internet-facing test server used for ABDM sandbox

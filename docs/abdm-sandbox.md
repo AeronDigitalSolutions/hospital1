@@ -46,6 +46,10 @@ data on the sandbox test server.
 | **M2 HIP** | Discovery (mobile + name + gender + age within ±5 years), user-initiated linking with OTP, HIP-initiated linking, deep-link SMS (sent automatically for new records of patients without ABHA, and by hand), consent notify, encrypted data transfer (Fidelius) of only the consented types and dates, transfer notify | Automatic: gateway callbacks under `/api/v1/abdm/api/v3/...`. Desk: patient page → ABHA |
 | **M3 HIU** | Consent request (all 8 HI types, purpose, date range, expiry from 2 minutes to 90 days); list with ABHA address, status and expiry; fetch on grant; decrypt and show FHIR (structured summary, full JSON, attachments); no access when denied, revoked or expired; data erased at expiry | Patient page → **History → Records from other facilities** (doctors) |
 | **M4 Registries** | HFR-118–123 bridge linkage; HFR-001–009 facility search | **ABDM & integrations → ABDM registries** |
+| **P1 PHR registration and login** | Create an ABHA address with mobile OTP (existing addresses shown first, details, state/district, User Information Agreement, address suggestions and availability, password rules, Personal Data Processing Consent); sign in by mobile, ABHA address (password, mobile OTP or Aadhaar OTP), ABHA number, Aadhaar or email; choose among several addresses; refresh and sign out; several profiles on one phone | Patient app → **ABHA** tab → "Sign in with ABHA" / "Create a new ABHA address" |
+| **P2 PHR profile, linking, consents, Scan & Share** | Profile with KYC / self-declared status, ABHA card and QR, edit (address only when KYC-verified), change mobile/email with OTP, email verification link, link ABHA number, reset password; search hospitals or health programmes, discover with patient ID, link chosen records with the hospital's OTP, "Couldn't Connect" / "No health records found" / "No new health record to link"; linked facilities; consent requests and approved consents with narrowing (types, dates, expiry, records), deny, revoke; Scan & Share by camera, link or typed code, token with expiry, history | ABHA tab → Profile, Link my health records, Linked facilities, Consents, Scan & Share. Deep link `chikitsaalye://share?hip-id=…&counter-id=…` |
+| **P3 subscriptions and fetching** | Subscription requests: approve for all or chosen hospitals, record types, LINK/DATA, period, with optional auto-approval; deny; edit; pause/resume; auto-approval on/off. "Pull records" from a linked hospital (the hospital acts as HIU for the patient, purpose PATRQT); records shown once the consent is granted | ABHA tab → Subscriptions, Linked facilities → Pull records, My health records |
+| **P4 health locker** | Set up the hospital as the patient's locker (setup-locker, then a locker subscription to the ABHA address with auto-approval); LINK events raise a consent request, DATA events fetch with the standing consent; locker settings with auto-approval switches | ABHA tab → Health locker |
 
 Test identities: use the sandbox test Aadhaar numbers and ABHA accounts that ABDM gives you.
 In the sandbox the OTP arrives on the test mobile linked to them.
@@ -58,10 +62,12 @@ In the sandbox the OTP arrives on the test mobile linked to them.
   registry apps. Register and update UPUMS on the HFR portal.
 - **HPR test cases (creating Healthcare Professional IDs).** Doctors create their HPR ID on the
   HPR portal (hpr.abdm.gov.in).
-- **P1–P4 (PHR app: registration and login, consent management, subscriptions, locker).**
-  These milestones are for patient-facing PHR apps that act on the patient's behalf, not for
-  hospital systems. They would belong in the patient mobile app, and that would be a separate
-  certification. A hospital submission covers M1–M4.
+- **P1–P4 extras not in the app:** ABHA address deactivation/deletion and the profile photo
+  upload (both can be done in the ABHA app); state/district filters on hospital search.
+- P1–P4 are a separate PHR-app certification from M1–M4. The PHR APIs go through the API server
+  (`/api/v1/me/abha/...`), which holds the gateway session and encrypts identifiers, OTPs and
+  passwords; the app keeps the patient's ABHA tokens in secure storage and sends the access
+  token in `X-ABHA-Token`. Set `ABDM_LOCKER_ID` if the locker has its own id (defaults to the HIU id).
 
 ## 4. Trying it locally without ABDM
 
@@ -77,3 +83,8 @@ ABDM_HIP_ID=UPUMS-TEST-HIP PUBLIC_BASE_URL=http://localhost:4000 node dist/index
 - Mock Aadhaar with no ABHA yet: `234123412346`.
 - Mock mobile with an ABHA: `9000000001`.
 - `POST http://127.0.0.1:4612/grant {"consentRequestId": "..."}` grants an HIU consent request.
+- PHR app (P1–P4): mock accounts sign in with OTP `123456`, and the KYC ones also with the password
+  `Saifai@Care9`; mobile `9000000001` also has a self-declared address `ramesh.v80@sbx` (OTP only).
+  Hospital `OTHER-HIP-1` has records to discover and link (OTP `123456`); `OFFLINE-HIP` never
+  answers (shows "Couldn't Connect" after a minute); `test.ramesh@sbx` has a waiting
+  subscription request from `OTHER-HIU-1`. Point the app at the API with `EXPO_PUBLIC_API_URL`.

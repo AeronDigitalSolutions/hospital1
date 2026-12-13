@@ -2277,6 +2277,11 @@ model AbdmConsentRequest {
   dataEraseAt      DateTime
   requesterName    String
   requestedById    String
+  /// STAFF (a doctor asked), PATIENT (the patient pulled records in the app), SUBSCRIPTION (a subscription event)
+  source           String   @default("STAFF")
+  /// Optional: ask one facility only, for these care contexts
+  hipId            String?
+  careContexts     Json?
   /// SENDING, REQUESTED, GRANTED, DENIED, EXPIRED, REVOKED, ERROR
   status           String   @default("SENDING")
   lastError        String?
@@ -2340,4 +2345,52 @@ model AbhaSession {
 
   @@index([userId, createdAt])
   @@map("abha_sessions")
+}
+
+/// PHR app (P2): an asynchronous gateway call the patient started in the app (discover, link
+/// init/confirm, profile share). The callback fills in the result; the app polls for it.
+model PhrGatewayRequest {
+  id          String   @id @default(uuid())
+  /// REQUEST-ID we sent; the callback quotes it back
+  requestId   String   @unique
+  /// DISCOVER, LINK_INIT, LINK_CONFIRM, SHARE
+  kind        String
+  patientId   String
+  abhaAddress String
+  hipId       String?
+  /// PENDING, DONE, FAILED
+  status      String   @default("PENDING")
+  result      Json?
+  error       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([patientId, createdAt])
+  @@map("phr_gateway_requests")
+}
+
+/// HIU / health locker subscriptions this hospital raised for a patient's ABHA address (P3/P4):
+/// ABDM tells us when care contexts are linked (LINK) or have new data (DATA).
+model AbdmSubscription {
+  id                    String   @id @default(uuid())
+  requestId             String   @unique
+  subscriptionRequestId String?  @unique
+  subscriptionId        String?  @unique
+  patientId             String
+  abhaAddress           String
+  categories            String[] @default([])
+  hiTypes               String[] @default([])
+  dateFrom              DateTime
+  dateTo                DateTime
+  /// SENDING, REQUESTED, GRANTED, DENIED, EXPIRED, REVOKED, ERROR
+  status                String   @default("SENDING")
+  sources               Json?
+  events                Int      @default(0)
+  lastEventAt           DateTime?
+  lastError             String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([patientId])
+  @@map("abdm_subscriptions")
 }

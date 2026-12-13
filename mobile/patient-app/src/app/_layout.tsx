@@ -3,6 +3,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../lib/auth';
+import { AbhaProvider } from '../lib/abha';
 import { listenForNotificationTaps } from '../lib/push';
 import { Loading, colors } from '../components/ui';
 import { View } from 'react-native';
@@ -54,6 +55,20 @@ function Guard() {
       <Stack.Screen name="admission/[id]" options={{ title: 'Hospital stay' }} />
       <Stack.Screen name="report/lab/[id]" options={{ title: 'Lab report' }} />
       <Stack.Screen name="report/imaging/[id]" options={{ title: 'Imaging report' }} />
+      <Stack.Screen name="share" options={{ headerShown: false }} />
+      <Stack.Screen name="abha/login" options={{ title: 'Sign in with ABHA' }} />
+      <Stack.Screen name="abha/register" options={{ title: 'Create ABHA address' }} />
+      <Stack.Screen name="abha/profile" options={{ title: 'ABHA profile' }} />
+      <Stack.Screen name="abha/link" options={{ title: 'Link my health records' }} />
+      <Stack.Screen name="abha/facilities" options={{ title: 'Linked facilities' }} />
+      <Stack.Screen name="abha/records" options={{ title: 'My health records' }} />
+      <Stack.Screen name="abha/record/[id]" options={{ title: 'Health record' }} />
+      <Stack.Screen name="abha/consents" options={{ title: 'Consents' }} />
+      <Stack.Screen name="abha/consent/[id]" options={{ title: 'Consent' }} />
+      <Stack.Screen name="abha/subscriptions" options={{ title: 'Subscriptions' }} />
+      <Stack.Screen name="abha/subscription/[id]" options={{ title: 'Subscription' }} />
+      <Stack.Screen name="abha/lockers" options={{ title: 'Health locker' }} />
+      <Stack.Screen name="abha/share" options={{ title: 'Scan & Share' }} />
     </Stack>
   );
 }
@@ -62,8 +77,10 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <StatusBar style="light" />
-        <Guard />
+        <AbhaProvider>
+          <StatusBar style="light" />
+          <Guard />
+        </AbhaProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

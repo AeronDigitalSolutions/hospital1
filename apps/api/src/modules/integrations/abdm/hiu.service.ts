@@ -90,6 +90,41 @@ export async function createConsentRequest(
   return publicConsentRequest(row);
 }
 
+/**
+ * A consent request raised for the patient themselves (PHR app "pull records", or a
+ * subscription / health-locker event). Purpose "Self Requested"; data kept 30 days in the app.
+ */
+export async function createPatientConsentRequest(
+  input: { patientId: string; abhaAddress: string; source: 'PATIENT' | 'SUBSCRIPTION'; hiTypes: string[]; from: string; to: string; hipId?: string | null; careContexts?: { patientReference: string; careContextReference: string }[]; requesterName: string },
+  dedupeKey?: string
+) {
+  requireOn();
+  const types = [...new Set(input.hiTypes)].filter((t) => (HI_TYPES as readonly string[]).includes(t));
+  if (!types.length) throw new ValidationError('Choose record types');
+  const from = new Date(input.from);
+  const to = new Date(input.to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw new ValidationError('Give a valid date range (from before to)');
+  const row = await prisma.abdmConsentRequest.create({
+    data: {
+      requestId: randomUUID(),
+      patientId: input.patientId,
+      abhaAddress: input.abhaAddress,
+      purposeCode: 'PATRQT',
+      hiTypes: types,
+      dateFrom: from,
+      dateTo: to,
+      dataEraseAt: new Date(Date.now() + 30 * 86_400_000),
+      requesterName: input.requesterName.slice(0, 100) || 'Self',
+      requestedById: `patient:${input.patientId}`,
+      source: input.source,
+      hipId: input.hipId ?? null,
+      careContexts: input.careContexts?.length ? (input.careContexts as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+    },
+  });
+  await enqueue({ target: 'ABDM', kind: 'ABDM_CONSENT_INIT', payload: { consentRequestRowId: row.id }, dedupeKey: dedupeKey ?? `abdm-cinit:${row.id}`, patientId: input.patientId, maxAttempts: 5 });
+  return publicConsentRequest(row);
+}
+
 registerHandler('ABDM_CONSENT_INIT', async (payload: { consentRequestRowId: string }, message) => {
   const r = await prisma.abdmConsentRequest.findUnique({ where: { id: payload.consentRequestRowId } });
   if (!r) throw new IntegrationError('Consent request no longer exists', false);
@@ -102,7 +137,12 @@ registerHandler('ABDM_CONSENT_INIT', async (payload: { consentRequestRowId: stri
         purpose: { text: PURPOSES[r.purposeCode], code: r.purposeCode, refUri: 'www.abdm.gov.in' },
         patient: { id: r.abhaAddress },
         hiu: { id: hiuId() },
-        requester: { name: r.requesterName, identifier: { type: 'REGNO', value: r.requestedById, system: 'https://www.mciindia.org' } },
+        ...(r.hipId ? { hip: { id: r.hipId } } : {}),
+        ...(Array.isArray(r.careContexts) && r.careContexts.length ? { careContexts: r.careContexts } : {}),
+        requester:
+          r.source === 'STAFF'
+            ? { name: r.requesterName, identifier: { type: 'REGNO', value: r.requestedById, system: 'https://www.mciindia.org' } }
+            : { name: r.requesterName, identifier: { type: 'ABHA_ADDRESS', value: r.abhaAddress, system: 'https://abdm.gov.in' } },
         hiTypes: r.hiTypes,
         permission: {
           accessMode: 'VIEW',

@@ -278,6 +278,58 @@ export async function phrRawProfile(xToken: string) {
   return (await abhaGet<RawAbhaProfile>('/v3/phr/web/login/profile/abha-profile', { 'X-token': `Bearer ${xToken}` })) ?? {};
 }
 
+// ---------------------------------------------------------------------------
+// PHR app (P1-P4): the patient's own ABHA address session. The patient's token travels with
+// each call (X-token for ABHA APIs, X-AUTH-TOKEN for gateway APIs); we never store it.
+// ---------------------------------------------------------------------------
+
+/** POST/GET to the ABHA PHR-app APIs (/v3/phr/app/...). */
+export async function phrAppCall<T>(path: string, init: { body?: unknown; method?: string; headers?: Record<string, string> } = {}) {
+  requireAbdm();
+  const { headers } = await gatewayHeaders(init.headers ?? {});
+  delete headers['X-HIP-ID'];
+  return (await httpJson<T>(`${abha()}${path}`, { headers, body: init.body, method: init.method })).body;
+}
+
+/** Binary download from the ABHA PHR-app APIs (PHR card, QR code). */
+export async function phrAppBinary(path: string, xToken: string): Promise<{ contentType: string; bytes: Buffer }> {
+  requireAbdm();
+  const { headers } = await gatewayHeaders({ 'X-token': `Bearer ${xToken}` });
+  delete headers['X-HIP-ID'];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(`${abha()}${path}`, { headers: { ...headers, Accept: 'image/png, image/jpeg, application/pdf, */*' }, signal: controller.signal });
+    if (!res.ok) throw new IntegrationError(`ABHA: ABDM answered ${res.status}`, res.status >= 500, res.status);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const ct = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    const contentType = /^(image\/(png|jpeg)|application\/pdf)$/.test(ct) ? ct : bytes.subarray(0, 4).toString() === '%PDF' ? 'application/pdf' : 'image/png';
+    return { contentType, bytes };
+  } catch (e) {
+    if (e instanceof IntegrationError) throw e;
+    throw new IntegrationError(`ABHA: ${(e as Error).name === 'AbortError' ? 'timed out' : (e as Error).message}`, true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A gateway (HIE-CM) call made for the signed-in patient: carries their token as X-AUTH-TOKEN.
+ * Returns the parsed body, or the REQUEST-ID for asynchronous calls answered by callback.
+ */
+export async function gatewayUserCall<T>(
+  path: string,
+  xAuthToken: string | null,
+  init: { body?: unknown; method?: string; headers?: Record<string, string>; requestId?: string } = {}
+): Promise<{ requestId: string; body: T }> {
+  const extra: Record<string, string> = { ...(init.headers ?? {}) };
+  if (xAuthToken) extra['X-AUTH-TOKEN'] = xAuthToken;
+  const { requestId, headers } = await gatewayHeaders(extra, init.requestId);
+  if (!('X-HIP-ID' in (init.headers ?? {}))) delete headers['X-HIP-ID'];
+  const res = await httpJson<T>(`${gw()}${path}`, { headers, body: init.body, method: init.method });
+  return { requestId, body: res.body };
+}
+
 /** ABHA card (ABHA number login) or PHR card (ABHA address login) as an image or PDF. */
 export async function abhaCard(xToken: string, kind: 'abha' | 'phr'): Promise<{ contentType: string; bytes: Buffer }> {
   requireAbdm();

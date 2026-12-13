@@ -38,7 +38,7 @@ export function createApp(): Express {
       },
       credentials: !allowAny,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key', 'X-ABHA-Token'],
       maxAge: 600,
     })
   );

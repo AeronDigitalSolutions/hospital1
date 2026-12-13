@@ -4,6 +4,7 @@ import { authenticate, requirePermission } from '../../../middleware/auth.js';
 import { sendSuccess } from '../../../middleware/response-envelope.js';
 import { ValidationError } from '../../../middleware/errors.js';
 import { abdmEnabled, verifyGatewayJwt } from './client.js';
+import { onPhrDiscover, onPhrLinkConfirm, onPhrLinkInit, onPhrShare, onSubscriptionEvent, onSubscriptionInit, onSubscriptionRequestNotify } from './phr.service.js';
 import {
   dismissShareRequest,
   linkAbha,
@@ -285,3 +286,13 @@ abdmCallbackRouter.post('/hiu/consent/request/on-status', accepted((req) => onCo
 abdmCallbackRouter.post('/hiu/consent/request/notify', accepted((req) => onHiuConsentNotify(req.header('REQUEST-ID'), req.body ?? {})));
 abdmCallbackRouter.post('/hiu/consent/on-fetch', accepted((req) => onConsentFetch(req.body ?? {})));
 abdmCallbackRouter.post('/hiu/health-information/on-request', accepted((req) => onHiRequestAck(req.body ?? {})));
+
+// P2/P3 — the patient app (PHR) acting as HIU: user-initiated linking, profile share, subscriptions
+abdmCallbackRouter.post('/hiu/patient/care-context/on-discover', accepted((req) => onPhrDiscover(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/patient/care-context/on-init', accepted((req) => onPhrLinkInit(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/patient/care-context/on-confirm', accepted((req) => onPhrLinkConfirm(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/patient/on-share', accepted((req) => onPhrShare(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/hiecm/subscription-requests/on-init', accepted((req) => onSubscriptionInit(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/subscription-requests/on-init', accepted((req) => onSubscriptionInit(req.body ?? {})));
+abdmCallbackRouter.post('/hiu/subscription-requests/hiu/notify', accepted((req) => onSubscriptionRequestNotify(req.header('REQUEST-ID'), req.body ?? {})));
+abdmCallbackRouter.post('/hiu/subscription/notify', accepted((req) => onSubscriptionEvent(req.header('REQUEST-ID'), req.body ?? {})));
