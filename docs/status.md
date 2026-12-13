@@ -12,11 +12,11 @@ What actually works end-to-end today (API + database + web), versus what is only
 | Appointments: doctor timetables, leave, slot booking, tokens, check-in, no-show, live queue | **Working** (API + desk screen + patient app) |
 | OPD consultation: vitals, notes, ICD-10 diagnoses, prescriptions with allergy check, completion | **Working** (API + doctor/nurse screens) |
 | Patient app (Android/iOS): OTP sign-in, registration/linking, booking, token status, visits, prescriptions, account deletion | **Working**; store release pending (see APP_STORE_RELEASE.md) |
-| IPD admission, transfer, discharge | Not built |
+| IPD: live bed board, admission (gender/scheme/MLC checks, one bed per patient), bed transfer, cancellation, deposits, running bill, bed-day charges, final bill with deposits adjusted and refund due, credit approval, discharge (doctor initiates → billing → ward completes, bed to cleaning); patient app hospital stays with estimate and final discharge summary | **Working** (API + bed board + inpatient chart + billing Inpatients tab + patient app). Not built: doctor visit charges, packages, diet orders, intake/output chart |
 | Emergency triage | Not built |
-| Nursing, medication administration | Not built |
+| Nursing: progress and nursing notes, inpatient vitals, medication administration record (scheduled doses from frequency, PRN doses, given/held/refused with reasons, doctor stop orders); pharmacy issues one day's supply to the ward, charged to the stay | **Working** |
 | Pharmacy: batch/expiry stock, GRN receipts, write-offs, stock ledger, FEFO dispensing against prescriptions, returns | **Working** (no purchase orders / supplier ledger / indents yet) |
-| Billing: unbilled charges (consultation, lab, imaging at tariff), invoices, cash/card/UPI collection, discounts with supervisor limit, refunds (supervisor), cashless scheme bills, cancellation, daily collection report; patient app bills with online payment | **Working**. Not built: IPD running bills/packages, PM-JAY/TPA claim submission, GST invoices |
+| Billing: unbilled charges (consultation, lab, imaging at tariff), invoices, cash/card/UPI collection, discounts with supervisor limit, refunds (supervisor), cashless scheme bills, cancellation, daily collection report; patient app bills with online payment | **Working**. Not built: IPD packages, PM-JAY/TPA claim submission, GST invoices |
 | OT, ICU | Not built |
 | Notifications, integrations (ABDM / FHIR / PACS), analytics | Not built |
 | Laboratory: ordering, sample barcodes, results with reference/critical flags, two-person verification, critical alerts | **Working** (API + lab screen + doctor view + patient app) |

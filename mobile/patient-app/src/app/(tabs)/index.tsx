@@ -54,6 +54,7 @@ export default function Home() {
       <Button title="Book an appointment" onPress={() => router.push('/book')} />
       <Button title={unread ? `Notifications (${unread} new)` : 'Notifications'} variant="secondary" onPress={() => router.push('/notifications')} />
       <Button title="My bills and payments" variant="secondary" onPress={() => router.push('/bills')} />
+      <Button title="My hospital stays" variant="secondary" onPress={() => router.push('/stays')} />
       <Subtitle>Upcoming</Subtitle>
       {error && <Banner>{error}</Banner>}
       {!upcoming && !error && <Loading />}

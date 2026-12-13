@@ -5,8 +5,8 @@ import { ProtectedRoute } from '../../components/ProtectedRoute';
 import { CollectPayment } from '../../components/CollectPayment';
 import { useAuth } from '../../context/AuthContext';
 import { PageContainer, Button } from '@chikitsaalye/ui';
-import { apiJson, inr, todayLocal, type InvoiceView } from '../../lib/api';
-import { AlertCircle, Receipt, Search, Undo2, BarChart3, Printer, XCircle } from 'lucide-react';
+import { apiJson, inr, todayLocal, type InvoiceView, type AdmissionView } from '../../lib/api';
+import { AlertCircle, Receipt, Search, Undo2, BarChart3, Printer, XCircle, BedDouble } from 'lucide-react';
 
 interface Charge {
   source: string;
@@ -46,6 +46,7 @@ const STATUS_STYLE: Record<string, string> = {
 const TABS = [
   { id: 'counter', label: 'Billing counter', icon: Receipt },
   { id: 'refunds', label: 'Refunds due', icon: Undo2 },
+  { id: 'inpatients', label: 'Inpatients', icon: BedDouble },
   { id: 'report', label: 'Daily collection', icon: BarChart3 },
 ] as const;
 
@@ -73,9 +74,54 @@ export default function BillingPage() {
         </div>
         {tab === 'counter' && <Counter />}
         {tab === 'refunds' && <RefundsDue />}
+        {tab === 'inpatients' && <Inpatients />}
         {tab === 'report' && <Report />}
       </PageContainer>
     </ProtectedRoute>
+  );
+}
+
+/** Admitted patients: deposits, running estimate, and final bills once the doctor initiates discharge. */
+function Inpatients() {
+  const { apiFetch } = useAuth();
+  const [rows, setRows] = useState<AdmissionView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    apiJson<AdmissionView[]>(apiFetch, '/ipd/admissions')
+      .then((r) => setRows(r.filter((a) => a.status === 'ADMITTED' || a.status === 'DISCHARGE_INITIATED')))
+      .catch((e) => setError(e.message));
+  }, [apiFetch]);
+  const ready = (rows ?? []).filter((a) => a.status === 'DISCHARGE_INITIATED');
+  const others = (rows ?? []).filter((a) => a.status === 'ADMITTED');
+  const row = (a: AdmissionView) => (
+    <li key={a.id}>
+      <a href={`/ipd/${a.id}?tab=bill`} className="flex flex-wrap justify-between gap-2 p-3 bg-white border border-slate-200 rounded-xl hover:border-blue-300">
+        <span>
+          <b>{a.patient.name}</b> <span className="font-mono text-xs text-slate-500">{a.patient.uhid}</span>
+          <span className="block text-xs text-slate-500">{a.admissionNumber} · {a.ward.name}, {a.bed.name} · day {a.lengthOfStayDays}{a.schemeCode ? ` · ${a.schemeCode}` : ''}</span>
+        </span>
+        <span className="text-right text-xs">
+          <span className="block">Deposits {inr(a.depositTotal)}</span>
+          <span className={`font-semibold ${a.finalInvoiceId ? 'text-emerald-700' : a.status === 'DISCHARGE_INITIATED' ? 'text-amber-700' : 'text-slate-500'}`}>
+            {a.finalInvoiceId ? 'Final bill ready' : a.status === 'DISCHARGE_INITIATED' ? 'Prepare final bill' : 'Admitted'}
+          </span>
+        </span>
+      </a>
+    </li>
+  );
+  return (
+    <div className="space-y-4">
+      <Alert error={error} notice={null} />
+      <section aria-label="Ready for final bill" className="space-y-2">
+        <h2 className="font-semibold text-slate-900">Discharge in progress ({ready.length})</h2>
+        {ready.length === 0 && <p className="text-sm text-slate-500">No discharges waiting for billing.</p>}
+        <ul className="space-y-2">{ready.map(row)}</ul>
+      </section>
+      <section aria-label="Admitted patients" className="space-y-2">
+        <h2 className="font-semibold text-slate-900">Admitted ({others.length}) — collect deposits</h2>
+        <ul className="space-y-2">{others.map(row)}</ul>
+      </section>
+    </div>
   );
 }
 

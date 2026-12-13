@@ -194,3 +194,40 @@ export interface Bill {
   payments: Array<{ receiptNumber: string; type: 'PAYMENT' | 'REFUND'; amount: number; method: string; paidAt: string }>;
   onlinePaymentEnabled?: boolean;
 }
+
+export interface Admission {
+  id: string;
+  admissionNumber: string;
+  status: 'ADMITTED' | 'DISCHARGE_INITIATED' | 'DISCHARGED' | 'CANCELLED';
+  ward: { id: string; name: string; type: string };
+  bed: { id: string; code: string; name: string };
+  admittingDoctor: { id: string; name: string | null };
+  attendingDoctor: { id: string; name: string | null } | null;
+  admissionDate: string;
+  dischargeDate: string | null;
+  lengthOfStayDays: number;
+  reason: string;
+  schemeCode: string | null;
+  finalInvoiceId: string | null;
+  deposits: Array<{ receiptNumber: string; amount: number; method: string; collectedAt: string; applied: boolean }>;
+  depositTotal: number;
+  estimate?: { final: boolean; total: number; deposits: number; invoiceId: string | null };
+}
+
+export interface DischargeSummary {
+  summaryNumber: string;
+  admissionNumber: string;
+  ward: string;
+  admissionDate: string;
+  dischargeDate: string | null;
+  finalDiagnosis: string;
+  diagnoses: Array<{ icd10Code: string | null; name: string; type: string }>;
+  clinicalCourse: string;
+  investigationsSummary: string | null;
+  proceduresDone: string | null;
+  dischargeMedications: Array<{ medicineName: string; dosage: string; frequency: string; durationDays: number; instructions?: string | null }>;
+  conditionAtDischarge: string;
+  followUpDate: string | null;
+  followUpAdvice: string | null;
+  doctor: string | null;
+}

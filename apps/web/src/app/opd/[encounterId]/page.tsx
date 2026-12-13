@@ -12,6 +12,7 @@ interface Consultation {
   encounter: {
     id: string;
     encounterNumber: string;
+    type: string;
     status: string;
     department: string;
     reasonForVisit: string;
@@ -107,17 +108,18 @@ export default function ConsultationPage() {
   }
 
   const done = data.encounter.status === 'COMPLETED';
+  const inpatient = data.encounter.type === 'IPD';
   const p = data.patient;
 
   return (
     <ProtectedRoute requiredPermissions={['OPD.ACCESS']}>
       <PageContainer
-        title={`Consultation · Token ${data.appointment?.tokenNumber ?? '—'}`}
+        title={inpatient ? 'Inpatient orders & investigations' : `Consultation · Token ${data.appointment?.tokenNumber ?? '—'}`}
         subtitle={`${data.encounter.encounterNumber} · ${data.encounter.department} · ${data.encounter.reasonForVisit}`}
-        breadcrumbs={[{ label: 'OPD', href: '/opd' }, { label: 'Consultation', current: true }]}
+        breadcrumbs={inpatient ? [{ label: 'IPD', href: '/ipd' }, { label: 'Orders', current: true }] : [{ label: 'OPD', href: '/opd' }, { label: 'Consultation', current: true }]}
         actions={
           <div className="flex gap-2 print:hidden">
-            <Button variant="outline" size="sm" onClick={() => router.push('/opd')}>Back to queue</Button>
+            <Button variant="outline" size="sm" onClick={() => (inpatient ? router.back() : router.push('/opd'))}>{inpatient ? 'Back to chart' : 'Back to queue'}</Button>
             {data.prescriptions.length > 0 && (
               <Button variant="outline" size="sm" onClick={() => window.print()}>
                 <Printer className="w-3.5 h-3.5 mr-1.5" /> Print prescription
@@ -143,7 +145,7 @@ export default function ConsultationPage() {
           )}
           {done && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-sm flex gap-2">
-              <CheckCircle2 className="w-4 h-4 mt-0.5" /> Consultation completed. The record is now read-only.
+              <CheckCircle2 className="w-4 h-4 mt-0.5" /> {inpatient ? 'Patient discharged.' : 'Consultation completed.'} The record is now read-only.
             </div>
           )}
           {error && (
@@ -172,7 +174,7 @@ export default function ConsultationPage() {
 
           {canPrescribe && <InvestigationsCard encounterId={encounterId} disabled={done} />}
 
-          {canPrescribe && !done && (
+          {canPrescribe && !done && !inpatient && (
             <CompleteCard onComplete={(c) => run('/complete', 'POST', c, 'Consultation completed').then((ok) => ok && router.push('/opd'))} />
           )}
 

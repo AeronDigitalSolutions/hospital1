@@ -50,6 +50,8 @@ function Guard() {
       <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
       <Stack.Screen name="bills" options={{ title: 'My bills' }} />
       <Stack.Screen name="bill/[id]" options={{ title: 'Bill' }} />
+      <Stack.Screen name="stays" options={{ title: 'Hospital stays' }} />
+      <Stack.Screen name="admission/[id]" options={{ title: 'Hospital stay' }} />
       <Stack.Screen name="report/lab/[id]" options={{ title: 'Lab report' }} />
       <Stack.Screen name="report/imaging/[id]" options={{ title: 'Imaging report' }} />
     </Stack>

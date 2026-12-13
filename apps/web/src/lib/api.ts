@@ -164,3 +164,56 @@ export interface InvoiceView {
 }
 
 export const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export interface AdmissionView {
+  id: string;
+  admissionNumber: string;
+  status: 'ADMITTED' | 'DISCHARGE_INITIATED' | 'DISCHARGED' | 'CANCELLED';
+  encounterId: string;
+  patient: { id: string; uhid: string; name: string; gender: string; age: number | null };
+  ward: { id: string; name: string; type: string };
+  bed: { id: string; code: string; name: string };
+  admittingDoctor: { id: string; name: string | null };
+  attendingDoctor: { id: string; name: string | null } | null;
+  admissionDate: string;
+  dischargeDate: string | null;
+  lengthOfStayDays: number;
+  reason: string;
+  provisionalDiagnosis: string | null;
+  source: string;
+  schemeCode: string | null;
+  isMlc: boolean;
+  attendant: { name: string | null; phone: string | null } | null;
+  dischargeType: string | null;
+  dischargeInitiatedAt: string | null;
+  finalInvoiceId: string | null;
+  creditApproved: boolean;
+  stays: Array<{ bed: string; startAt: string; endAt: string | null; dailyRate: number; reason: string | null }>;
+  deposits: Array<{ receiptNumber: string; amount: number; method: string; collectedAt: string; applied: boolean }>;
+  depositTotal: number;
+}
+
+export interface WardBoard {
+  id: string;
+  name: string;
+  wardType: string;
+  floor: string | null;
+  genderAllowed: string;
+  counts: { total: number; available: number; occupied: number; cleaning: number; other: number };
+  beds: Array<{
+    id: string;
+    code: string;
+    name: string;
+    bedType: string;
+    status: 'AVAILABLE' | 'OCCUPIED' | 'CLEANING' | 'RESERVED' | 'MAINTENANCE';
+    dailyRate: number;
+    admission: { id: string; admissionNumber: string; status: string; patient: { name: string; uhid: string; gender: string }; admissionDate: string } | null;
+  }>;
+}
+
+export const ADMISSION_STATUS_LABEL: Record<AdmissionView['status'], string> = {
+  ADMITTED: 'Admitted',
+  DISCHARGE_INITIATED: 'Discharge in progress',
+  DISCHARGED: 'Discharged',
+  CANCELLED: 'Cancelled',
+};

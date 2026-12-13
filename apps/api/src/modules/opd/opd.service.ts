@@ -122,6 +122,7 @@ export class OpdService {
       encounter: {
         id: encounter.id,
         encounterNumber: encounter.encounterNumber,
+        type: encounter.type,
         status: encounter.status,
         department: encounter.department,
         reasonForVisit: encounter.reasonForVisit,

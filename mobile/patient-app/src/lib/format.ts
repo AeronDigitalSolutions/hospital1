@@ -52,3 +52,10 @@ export const BILL_STATUS: Record<Bill['status'], { label: string; tone: 'info' |
 };
 export const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+
+export const ADMISSION_STATUS: Record<string, { label: string; tone: 'info' | 'success' | 'danger' | 'muted' | 'warning' }> = {
+  ADMITTED: { label: 'Admitted', tone: 'info' },
+  DISCHARGE_INITIATED: { label: 'Discharge in progress', tone: 'warning' },
+  DISCHARGED: { label: 'Discharged', tone: 'success' },
+  CANCELLED: { label: 'Cancelled', tone: 'muted' },
+};

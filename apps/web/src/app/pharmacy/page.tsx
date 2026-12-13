@@ -27,6 +27,8 @@ interface QueueRow {
   createdAt: string;
   patient: { id: string; uhid: string; name: string; allergies: string[] };
   items: QueueItem[];
+  /** Set when the patient is admitted: issue to the ward, charged to the stay's final bill. */
+  inpatient?: { admissionNumber: string; ward: string; bed: string } | null;
 }
 interface StockRow {
   medicineId: string;
@@ -154,7 +156,10 @@ function DispenseQueue() {
               <div className="font-semibold text-slate-900">{r.patient.name} <span className="font-mono text-xs text-slate-500">{r.patient.uhid}</span></div>
               <div className="text-xs text-slate-500">{r.prescriptionNumber} · {new Date(r.createdAt).toLocaleString()} · {r.items.length} medicine(s)</div>
             </div>
-            {r.patient.allergies.length > 0 && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 self-center">Allergy: {r.patient.allergies.join(', ')}</span>}
+            <div className="flex flex-wrap gap-2 self-center">
+              {r.inpatient && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">Inpatient · {r.inpatient.ward}, {r.inpatient.bed}</span>}
+              {r.patient.allergies.length > 0 && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Allergy: {r.patient.allergies.join(', ')}</span>}
+            </div>
           </button>
           {open === r.prescriptionId && (
             <DispenseForm
@@ -162,7 +167,11 @@ function DispenseQueue() {
               stock={stock}
               canDispense={hasPermission('PHARMACY.DISPENSE')}
               onDone={(d) => {
-                setNotice(`${d.dispenseNumber} dispensed. Bill ${d.invoice?.invoiceNumber}: ${inr(d.invoice?.payableAmount ?? 0)} to collect.`);
+                setNotice(
+                  d.invoice
+                    ? `${d.dispenseNumber} dispensed. Bill ${d.invoice.invoiceNumber}: ${inr(d.invoice.payableAmount)} to collect.`
+                    : `${d.dispenseNumber} issued to ${r.inpatient?.ward ?? 'the ward'}. Charged to admission ${r.inpatient?.admissionNumber ?? ''}.`
+                );
                 setBill(d.invoice ?? null);
                 setOpen(null);
                 load();
@@ -205,6 +214,7 @@ function DispenseForm({ row, stock, canDispense, onDone, onError }: { row: Queue
 
   return (
     <div className="border-t border-slate-100 p-4 space-y-3">
+      {row.inpatient && <p className="text-xs text-indigo-700">Admitted ({row.inpatient.admissionNumber}). Quantities suggest one day's supply; the cost goes on the final bill.</p>}
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-slate-500">
@@ -242,7 +252,7 @@ function DispenseForm({ row, stock, canDispense, onDone, onError }: { row: Queue
       </table>
       {canDispense && (
         <Button variant="primary" size="sm" disabled={busy} onClick={submit}>
-          <Pill className="w-4 h-4 mr-1.5" /> {busy ? 'Dispensing…' : 'Dispense and bill'}
+          <Pill className="w-4 h-4 mr-1.5" /> {busy ? 'Dispensing…' : row.inpatient ? 'Issue to ward' : 'Dispense and bill'}
         </Button>
       )}
     </div>
