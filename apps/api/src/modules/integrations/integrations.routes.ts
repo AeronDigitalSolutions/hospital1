@@ -9,6 +9,7 @@ import { runOnce } from './outbox.js';
 import { IntegrationError, httpJson } from './http.js';
 import { abdmEnabled, gatewayToken } from './abdm/client.js';
 import { pacsEnabled } from './pacs/dicomweb.js';
+import { bridgeStatus, hfrDistricts, hfrOwnerships, hfrStates, registerBridgeServices, searchFacilities, setBridgeUrl } from './abdm/registry.service.js';
 // Registers the outbox handlers.
 import './abdm/abdm.service.js';
 
@@ -199,5 +200,35 @@ integrationsRouter.post(
       if (!(e instanceof IntegrationError)) throw e;
       sendSuccess(req, res, { target, ok: false, ms: Date.now() - started, error: e.message });
     }
+  })
+);
+
+// --- ABDM registries (M4): bridge URL, HFR service linkage, facility search ---
+const q = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+integrationsRouter.get('/abdm/bridge', wrap(async (req, res) => sendSuccess(req, res, await bridgeStatus())));
+integrationsRouter.post('/abdm/bridge/url', wrap(async (req, res) => sendSuccess(req, res, await setBridgeUrl(req.auth!, { url: q(req.body?.url) }, req.requestId))));
+integrationsRouter.post(
+  '/abdm/hfr/services',
+  wrap(async (req, res) => {
+    const b = req.body ?? {};
+    sendSuccess(
+      req,
+      res,
+      await registerBridgeServices(
+        req.auth!,
+        { facilityId: String(b.facilityId ?? ''), facilityName: String(b.facilityName ?? ''), hipName: q(b.hipName), services: Array.isArray(b.services) ? b.services : undefined, active: b.active !== false, bridgeId: q(b.bridgeId) },
+        req.requestId
+      )
+    );
+  })
+);
+integrationsRouter.get('/abdm/hfr/states', wrap(async (req, res) => sendSuccess(req, res, await hfrStates())));
+integrationsRouter.get('/abdm/hfr/districts', wrap(async (req, res) => sendSuccess(req, res, await hfrDistricts(String(req.query.stateCode ?? '')))));
+integrationsRouter.get('/abdm/hfr/ownerships', wrap(async (req, res) => sendSuccess(req, res, await hfrOwnerships())));
+integrationsRouter.post(
+  '/abdm/hfr/search',
+  wrap(async (req, res) => {
+    const b = req.body ?? {};
+    sendSuccess(req, res, await searchFacilities({ facilityId: q(b.facilityId), facilityName: q(b.facilityName), ownershipCode: q(b.ownershipCode), stateCode: q(b.stateCode), districtCode: q(b.districtCode), pincode: q(b.pincode), page: Number(b.page) || 1 }));
   })
 );

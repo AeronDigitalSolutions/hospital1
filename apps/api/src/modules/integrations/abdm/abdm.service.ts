@@ -59,7 +59,9 @@ const GENDER: Record<string, string> = { MALE: 'M', FEMALE: 'F', OTHER: 'O' };
 
 export function demographicMismatches(
   p: { firstName: string; middleName: string | null; lastName: string; gender: string; dateOfBirth: Date; isEstimatedDob: boolean },
-  a: Pick<AbhaProfile, 'name' | 'gender' | 'yearOfBirth'>
+  a: Pick<AbhaProfile, 'name' | 'gender' | 'yearOfBirth'>,
+  /** Years of difference allowed in the year of birth (ABDM discovery allows age within ±5 years). */
+  yearTolerance?: number
 ) {
   const out: string[] = [];
   const ours = norm([p.firstName, p.middleName, p.lastName].filter(Boolean).join(' ')).split(' ');
@@ -69,7 +71,7 @@ export function demographicMismatches(
   if (!(theirs[0] === ours[0] || shared >= 2)) out.push('name');
   if (a.gender && GENDER[p.gender] && GENDER[p.gender] !== a.gender) out.push('gender');
   const y = p.dateOfBirth.getUTCFullYear();
-  if (a.yearOfBirth && Math.abs(a.yearOfBirth - y) > (p.isEstimatedDob ? 1 : 0)) out.push('yearOfBirth');
+  if (a.yearOfBirth && Math.abs(a.yearOfBirth - y) > (yearTolerance ?? (p.isEstimatedDob ? 1 : 0))) out.push('yearOfBirth');
   return out;
 }
 
@@ -276,7 +278,10 @@ export async function careContextReady(kind: DocumentRef['kind'], ref: string, p
   if (!abdmEnabled()) return null;
   try {
     const abha = await abhaOf(patientId);
-    if (!abha) return null;
+    if (!abha) {
+      await queueDeepLinkSms(patientId, userId);
+      return null;
+    }
     const referenceNumber = `${kind}:${ref}`;
     const cc = await prisma.abdmCareContext.upsert({
       where: { referenceNumber },
@@ -292,7 +297,20 @@ export async function careContextReady(kind: DocumentRef['kind'], ref: string, p
   }
 }
 
-async function linkExistingRecords(patientId: string, userId: string) {
+/**
+ * A new record for a patient without ABHA: ABDM expects the hospital to SMS the patient a link
+ * (HIP_INIT_NOTIFY) so they can find and link the record from their ABHA app. At most one SMS
+ * per patient per day.
+ */
+async function queueDeepLinkSms(patientId: string, userId?: string | null) {
+  const phone = await prisma.patientContact.findFirst({ where: { patientId, type: 'PHONE' }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] });
+  const mobile = phone?.value.replace(/\D/g, '').slice(-10) ?? '';
+  if (mobile.length !== 10) return;
+  const day = new Date().toISOString().slice(0, 10);
+  await enqueue({ target: 'ABDM', kind: 'ABDM_DEEPLINK_SMS', payload: { phone: mobile }, dedupeKey: `abdm-deeplink:${patientId}:${day}`, patientId, createdById: userId ?? null, maxAttempts: 4 });
+}
+
+export async function linkExistingRecords(patientId: string, userId: string) {
   const docs = await listDocuments(patientId);
   let n = 0;
   for (const d of docs) if (await careContextReady(d.kind, d.ref, patientId, d.display, userId)) n++;

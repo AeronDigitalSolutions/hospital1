@@ -24,6 +24,16 @@ export const MOCK_ACCOUNTS: MockAccount[] = [
   { abhaNumber: '91-7777-8888-9999', abhaAddress: 'test.arjun@sbx', firstName: 'Arjun', lastName: 'Yadav', gender: 'M', dob: '1992-11-02', mobile: '9000000003' },
 ];
 export const MOCK_OTP = '123456';
+/**
+ * Sandbox-style Aadhaar test identities. The first has no ABHA yet (creation makes a new one);
+ * the second already has Ramesh's ABHA (creation returns the existing account).
+ */
+export const MOCK_AADHAAR: { aadhaar: string; mobile: string; person: Omit<MockAccount, 'abhaNumber' | 'abhaAddress' | 'mobile'>; existing?: string }[] = [
+  { aadhaar: '234123412346', mobile: '9000000011', person: { firstName: 'Meena', lastName: 'Kumari', gender: 'F', dob: '1990-07-15' } },
+  { aadhaar: '345634563456', mobile: '9000000001', person: { firstName: 'Ramesh', middleName: 'Kumar', lastName: 'Verma', gender: 'M', dob: '1980-05-14' }, existing: '91-1111-2222-3333' },
+];
+/** A tiny valid PNG standing in for the ABHA card image. */
+export const MOCK_CARD_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 export const MOCK_CLIENT = { id: 'test-client', secret: 'test-secret-do-not-use' };
 
 interface Received {
@@ -41,6 +51,9 @@ export interface AbdmMock {
   artefacts: Map<string, { id: string; consentRequestId: string; detail: any; status: string }>;
   /** Transactions the gateway relayed from HIU to HIP. */
   transfers: { transactionId: string; consentId: string }[];
+  /** Bridge URL set through the gateway, and HFR service registrations. */
+  bridgeUrlSet: string | null;
+  hfrServices: any[];
   /** Calls the bridge as the gateway would (signed). Returns the HTTP status. */
   gatewayCall(path: string, body: unknown, opts?: { requestId?: string; hipId?: string }): Promise<number>;
   /** The patient approves a consent request in their PHR app. */
@@ -72,6 +85,11 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
   const sessions = new Set<string>();
   const txns = new Map<string, { account: MockAccount; tries: number }>();
   const xTokens = new Map<string, MockAccount>();
+  // Accounts this mock knows (creation adds to it; the shared list stays untouched).
+  const accounts: MockAccount[] = MOCK_ACCOUNTS.map((a) => ({ ...a }));
+  const enrolTxns = new Map<string, { aadhaar: (typeof MOCK_AADHAAR)[number]; account?: MockAccount; pendingMobile?: string; mobileOtp?: boolean }>();
+  const searchTxns = new Map<string, MockAccount[]>();
+  const createdByAadhaar = new Map<string, string>(); // aadhaar -> ABHA number made here
   const linkTokens = new Map<string, string>(); // token -> abhaAddress
   const faults: { suffix: string; status: number; count: number; body?: unknown }[] = [];
   let bridge = opts.bridgeUrl ?? '';
@@ -87,6 +105,8 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
     consentRequests: new Map(),
     artefacts: new Map(),
     transfers: [],
+    bridgeUrlSet: null,
+    hfrServices: [],
     shareAcks: [],
     holdCallbacks: false,
     callbackFirst: false,
@@ -292,7 +312,7 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
       }
       if (path === '/gateway/v3/token/generate-token' && req.method === 'POST') {
         if (!authed()) return;
-        const a = MOCK_ACCOUNTS.find((x) => x.abhaAddress === body?.abhaAddress);
+        const a = accounts.find((x) => x.abhaAddress === body?.abhaAddress);
         const requestId = String(req.headers['request-id'] ?? '');
         if (!a) return acceptThen(send, '/api/v3/hip/token/on-generate-token', { abhaAddress: body?.abhaAddress, error: { code: 'ABDM-1100', message: 'ABHA address not found' }, response: { requestId } });
         const token = `lt-${randomUUID()}`;
@@ -384,7 +404,17 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
         } catch {
           return send(400, { code: 'ABDM-1204', message: 'Could not decrypt loginId' });
         }
-        const a = MOCK_ACCOUNTS.find((x) => x.abhaNumber === id || x.abhaNumber.replace(/-/g, '') === id);
+        let a: MockAccount | undefined;
+        if (body.loginHint === 'index') {
+          const list = searchTxns.get(body.txnId);
+          if (!list) return send(400, { code: 'ABDM-1201', message: 'Invalid search transaction' });
+          a = list[Number(id) - 1];
+        } else if (body.loginHint === 'aadhaar') {
+          const ad = MOCK_AADHAAR.find((x) => x.aadhaar === id);
+          const num = ad ? ad.existing ?? createdByAadhaar.get(ad.aadhaar) : undefined;
+          a = num ? accounts.find((x) => x.abhaNumber === num) : undefined;
+          if (ad && !a) return send(400, { code: 'ABDM-1114', message: 'No ABHA is linked with this Aadhaar' });
+        } else a = accounts.find((x) => x.abhaNumber === id || x.abhaNumber.replace(/-/g, '') === id);
         if (!a) return send(400, { code: 'ABDM-1114', message: 'ABHA number not found' });
         const txnId = randomUUID();
         txns.set(txnId, { account: a, tries: 0 });
@@ -416,6 +446,199 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
         if (!a) return send(401, { code: 'ABDM-1006', message: 'Invalid X-token' });
         return send(200, profileOf(a));
       }
+      const otpOk = () => {
+        try {
+          return decrypt(body?.authData?.otp?.otpValue) === MOCK_OTP;
+        } catch {
+          return false;
+        }
+      };
+      const xTokenAccount = () => xTokens.get(/^Bearer (.+)$/.exec(String(req.headers['x-token'] ?? ''))?.[1] ?? '');
+      const sendPng = () => {
+        res.writeHead(202, { 'Content-Type': 'image/png' });
+        res.end(MOCK_CARD_PNG);
+      };
+
+      // --- Bridge (gateway) ---
+      if (path === '/gateway/gateway/v3/bridge/url' && req.method === 'PATCH') {
+        if (!authed()) return;
+        if (!/^https?:\/\//.test(String(body?.url ?? ''))) return send(400, { code: 'ABDM-1000', message: 'url is required' });
+        mock.bridgeUrlSet = body.url;
+        res.writeHead(204).end();
+        return;
+      }
+      if (path === '/gateway/gateway/v3/bridge-services' && req.method === 'GET') {
+        if (!authed()) return;
+        return send(200, mock.hfrServices.map((h) => ({ id: h.HRP?.[0]?.bridgeId, name: h.HRP?.[0]?.hipName, types: h.HRP?.map((x: any) => x.type), endpoints: {}, active: true })));
+      }
+
+      // --- Health Facility Registry ---
+      if (path.startsWith('/hfr/')) {
+        if (!authed()) return;
+        if (path === '/hfr/v1/bridges/MutipleHRPAddUpdateServices' && req.method === 'POST') {
+          if (!/^IN[A-Z0-9]{10}$/.test(String(body?.facilityId ?? ''))) return send(400, { code: 'HFR-400', message: 'Invalid facility id' });
+          if (!Array.isArray(body.HRP) || !body.HRP.length) return send(400, { code: 'HFR-400', message: 'HRP is required' });
+          mock.hfrServices.push(body);
+          return send(200, body.HRP.map((h: any) => ({ bridgeId: h.bridgeId, facilityId: body.facilityId, type: h.type, active: h.active, status: 'SUCCESS' })));
+        }
+        if (path === '/hfr/v1.5/facility/lgd/states') return send(200, [{ code: '9', name: 'Uttar Pradesh', districts: [{ code: '157', name: 'Etawah' }] }, { code: '27', name: 'Maharashtra', districts: [] }]);
+        if (path === '/hfr/v1.5/facility/lgd/districts') return send(200, url.searchParams.get('stateCode') === '9' ? [{ code: '157', name: 'Etawah' }, { code: '146', name: 'Agra' }] : []);
+        if (path === '/hfr/v1.5/facility/get-master-data') return send(200, { type: url.searchParams.get('type'), data: [{ code: 'G', value: 'Government' }, { code: 'P', value: 'Private' }, { code: 'PP', value: 'Public-Private-Partnership' }] });
+        if (path === '/hfr/FacilityManagement/v1.5/facility/search' && req.method === 'POST') {
+          const all = [
+            { facilityId: 'IN0910157001', facilityName: 'UPUMS Saifai Test Hospital', ownership: 'Government', ownershipCode: 'G', stateName: 'Uttar Pradesh', stateLGDCode: '9', districtName: 'Etawah', districtLGDCode: '157', pincode: '206130', facilityType: 'Hospital', facilityStatus: 'Approved', address: 'Saifai' },
+            { facilityId: 'IN0910146002', facilityName: 'Agra Test Clinic', ownership: 'Private', ownershipCode: 'P', stateName: 'Uttar Pradesh', stateLGDCode: '9', districtName: 'Agra', districtLGDCode: '146', pincode: '282001', facilityType: 'Clinic', facilityStatus: 'Approved', address: 'Agra' },
+          ];
+          const f = all.filter(
+            (x) =>
+              (!body.facilityId || x.facilityId === body.facilityId) &&
+              (!body.facilityName || x.facilityName.toLowerCase().includes(String(body.facilityName).toLowerCase())) &&
+              (!body.ownershipCode || x.ownershipCode === body.ownershipCode) &&
+              (!body.stateLGDCode || x.stateLGDCode === body.stateLGDCode) &&
+              (!body.districtLGDCode || x.districtLGDCode === body.districtLGDCode) &&
+              (!body.pincode || x.pincode === body.pincode)
+          );
+          return send(200, { facilities: f, message: null, totalFacilities: f.length, numberOfPages: 1 });
+        }
+        return send(404, { code: 'MOCK-404', message: `No HFR mock for ${req.method} ${path}` });
+      }
+
+      // --- ABHA enrolment (Aadhaar OTP) ---
+      if (path === '/abha/v3/enrollment/request/otp' && req.method === 'POST') {
+        if (!authed()) return;
+        let id = '';
+        try {
+          id = decrypt(body.loginId);
+        } catch {
+          return send(400, { code: 'ABDM-1204', message: 'Could not decrypt loginId' });
+        }
+        if (Array.isArray(body.scope) && body.scope.includes('mobile-verify')) {
+          const t = enrolTxns.get(body.txnId);
+          if (!t?.account) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+          t.pendingMobile = id;
+          t.mobileOtp = true;
+          return send(200, { txnId: body.txnId, message: `OTP sent to mobile number ending with ******${id.slice(-4)}` });
+        }
+        const ad = MOCK_AADHAAR.find((x) => x.aadhaar === id);
+        if (!ad) return send(400, { code: 'ABDM-1116', message: 'Invalid Aadhaar number' });
+        const txnId = randomUUID();
+        enrolTxns.set(txnId, { aadhaar: ad });
+        return send(200, { txnId, message: `OTP sent to Aadhaar registered mobile number ending with ******${ad.mobile.slice(-4)}` });
+      }
+      if (path === '/abha/v3/enrollment/enrol/byAadhaar' && req.method === 'POST') {
+        if (!authed()) return;
+        const txnId = body?.authData?.otp?.txnId;
+        const t = enrolTxns.get(txnId);
+        if (!t) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+        if (body?.consent?.code !== 'abha-enrollment') return send(400, { code: 'ABDM-1002', message: 'Consent is required' });
+        if (!otpOk()) return send(400, { code: 'ABDM-1100', message: 'Please enter a valid OTP' });
+        let a = t.aadhaar.existing ? accounts.find((x) => x.abhaNumber === t.aadhaar.existing) : undefined;
+        const isNew = !a;
+        if (!a) {
+          const n = String(Date.now()).slice(-12).padStart(12, '7');
+          a = { ...t.aadhaar.person, abhaNumber: `91-${n.slice(0, 4)}-${n.slice(4, 8)}-${n.slice(8, 12)}`, abhaAddress: '', mobile: t.aadhaar.mobile };
+          accounts.push(a);
+          createdByAadhaar.set(t.aadhaar.aadhaar, a.abhaNumber);
+        }
+        t.account = a;
+        const xt = `xt-${randomUUID()}`;
+        xTokens.set(xt, a);
+        const [y, m, d] = a.dob.split('-');
+        const given = String(body.authData.otp.mobile ?? '');
+        return send(200, {
+          message: isNew ? 'Account created successfully' : 'This account already exist',
+          txnId,
+          tokens: { token: xt, expiresIn: 1800, refreshToken: `rt-${randomUUID()}`, refreshExpiresIn: 1296000 },
+          ABHAProfile: { firstName: a.firstName, middleName: a.middleName ?? '', lastName: a.lastName, dob: `${d}-${m}-${y}`, gender: a.gender, photo: '', mobile: given === t.aadhaar.mobile ? given : null, phrAddress: a.abhaAddress ? [a.abhaAddress] : [], address: 'Test Lane 1', districtName: 'Etawah', stateName: 'UTTAR PRADESH', pinCode: '206130', abhaType: 'STANDARD', ABHANumber: a.abhaNumber, abhaStatus: 'ACTIVE' },
+          isNew,
+        });
+      }
+      if (path === '/abha/v3/enrollment/auth/byAbdm' && req.method === 'POST') {
+        if (!authed()) return;
+        const t = enrolTxns.get(body?.authData?.otp?.txnId);
+        if (!t?.mobileOtp || !t.account) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+        if (!otpOk()) return send(400, { code: 'ABDM-1100', message: 'Please enter a valid OTP' });
+        t.account.mobile = t.pendingMobile!;
+        return send(200, { txnId: body.authData.otp.txnId, authResult: 'success', message: 'Mobile number is now successfully linked to your Account', accounts: [{ ABHANumber: t.account.abhaNumber }] });
+      }
+      if (path === '/abha/v3/enrollment/enrol/suggestion' && req.method === 'GET') {
+        if (!authed()) return;
+        const t = enrolTxns.get(String(req.headers['transaction_id'] ?? ''));
+        if (!t?.account) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+        const f = t.account.firstName.toLowerCase();
+        const l = t.account.lastName.toLowerCase();
+        const y = t.account.dob.slice(0, 4);
+        return send(200, { txnId: body?.txnId, abhaAddressList: [`${f}.${l}${y}`, `${f}${l}${y}`, `${f}_${y}.${l}`.slice(0, 18), `${l}.${f}${y.slice(2)}`] });
+      }
+      if (path === '/abha/v3/enrollment/enrol/abha-address' && req.method === 'POST') {
+        if (!authed()) return;
+        const t = enrolTxns.get(body?.txnId);
+        if (!t?.account) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+        const full = `${String(body.abhaAddress)}@sbx`;
+        if (accounts.some((x) => x.abhaAddress === full && x !== t.account)) return send(400, { code: 'ABDM-1122', message: 'This ABHA address is already taken' });
+        t.account.abhaAddress = full;
+        return send(200, { txnId: body.txnId, healthIdNumber: t.account.abhaNumber, preferredAbhaAddress: full });
+      }
+
+      // --- Find ABHA by mobile ---
+      if (path === '/abha/v3/profile/account/abha/search' && req.method === 'POST') {
+        if (!authed()) return;
+        let mobile = '';
+        try {
+          mobile = decrypt(body.mobile);
+        } catch {
+          return send(400, { code: 'ABDM-1204', message: 'Could not decrypt mobile' });
+        }
+        const list = accounts.filter((x) => x.mobile === mobile);
+        const txnId = randomUUID();
+        searchTxns.set(txnId, list);
+        const mask = (n: string) => `xx-xxxx-xxxx-${n.slice(-4)}`;
+        return send(200, [{ txnId, ABHA: list.map((a, i) => ({ index: i + 1, ABHANumber: mask(a.abhaNumber), name: [a.firstName, a.middleName, a.lastName].filter(Boolean).join(' '), gender: a.gender, kycVerified: 'true', authMethods: ['AADHAAR_OTP', 'MOBILE_OTP'] })) }]);
+      }
+      if (path === '/abha/v3/profile/account/abha-card' && req.method === 'GET') {
+        if (!authed()) return;
+        if (!xTokenAccount()) return send(401, { code: 'ABDM-1006', message: 'Invalid X-token' });
+        return sendPng();
+      }
+
+      // --- ABHA address (PHR) login ---
+      if (path === '/abha/v3/phr/web/login/abha/request/otp' && req.method === 'POST') {
+        if (!authed()) return;
+        let id = '';
+        try {
+          id = decrypt(body.loginId);
+        } catch {
+          return send(400, { code: 'ABDM-1204', message: 'Could not decrypt loginId' });
+        }
+        const a = accounts.find((x) => x.abhaAddress === id);
+        if (!a) return send(400, { code: 'ABDM-1114', message: 'ABHA address not found' });
+        const txnId = randomUUID();
+        txns.set(txnId, { account: a, tries: 0 });
+        return send(200, { txnId, message: `OTP is sent to Mobile number ending with ******${a.mobile.slice(-4)}` });
+      }
+      if (path === '/abha/v3/phr/web/login/abha/verify' && req.method === 'POST') {
+        if (!authed()) return;
+        const t = txns.get(body?.authData?.otp?.txnId);
+        if (!t) return send(400, { code: 'ABDM-1201', message: 'Invalid transaction' });
+        if (!otpOk()) return send(400, { code: 'ABDM-1100', message: 'Please enter a valid OTP' });
+        txns.delete(body.authData.otp.txnId);
+        const xt = `xt-${randomUUID()}`;
+        xTokens.set(xt, t.account);
+        return send(200, { message: 'OTP verified successfully', authResult: 'success', users: [{ abhaAddress: t.account.abhaAddress, fullName: t.account.firstName, abhaNumber: t.account.abhaNumber, status: 'ACTIVE', kycStatus: 'VERIFIED' }], tokens: { token: xt, expiresIn: 1800, refreshToken: `rt-${randomUUID()}`, refreshExpiresIn: 1296000 } });
+      }
+      if (path === '/abha/v3/phr/web/login/profile/abha-profile' && req.method === 'GET') {
+        if (!authed()) return;
+        const a = xTokenAccount();
+        if (!a) return send(401, { code: 'ABDM-1006', message: 'Invalid X-token' });
+        const p = profileOf(a);
+        return send(200, { ...p, abhaAddress: a.abhaAddress, abhaNumber: a.abhaNumber, fullName: p.name, dateOfBirth: a.dob, kycStatus: 'VERIFIED' });
+      }
+      if (path === '/abha/v3/phr/web/login/profile/abha/phr-card' && req.method === 'GET') {
+        if (!authed()) return;
+        if (!xTokenAccount()) return send(401, { code: 'ABDM-1006', message: 'Invalid X-token' });
+        return sendPng();
+      }
+
       send(404, { code: 'MOCK-404', message: `No mock for ${req.method} ${path}` });
     });
   });

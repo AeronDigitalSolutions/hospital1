@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Download, Globe2, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Download, FileText, Globe2, Loader2, RefreshCw } from 'lucide-react';
 import { apiJson, type ApiFetch } from './api';
 
 interface ConsentRequestRow {
@@ -33,6 +33,7 @@ interface Summary {
   date: string | null;
   facility: string | null;
   sections: { title: string; items: string[] }[];
+  attachments?: number;
 }
 interface RecordRow {
   id: string;
@@ -44,6 +45,48 @@ interface RecordRow {
   availableUntil: string | null;
   summary: Summary;
 }
+interface Attachment {
+  title: string;
+  contentType: string;
+  data?: string;
+  url?: string;
+}
+
+/** Scanned reports and PDFs inside a FHIR bundle (DocumentReference attachments and Binary resources). */
+function attachmentsOf(bundle: unknown): Attachment[] {
+  const entries: any[] = Array.isArray((bundle as any)?.entry) ? (bundle as any).entry.map((e: any) => e?.resource).filter(Boolean) : [];
+  const out: Attachment[] = [];
+  for (const r of entries) {
+    if (r.resourceType === 'Binary' && typeof r.data === 'string') out.push({ title: 'Attached file', contentType: String(r.contentType ?? 'application/octet-stream'), data: r.data });
+    if (r.resourceType === 'DocumentReference' && Array.isArray(r.content))
+      for (const c of r.content) {
+        const a = c?.attachment;
+        if (a?.data || a?.url) out.push({ title: String(a.title ?? r.description ?? r.type?.text ?? 'Document'), contentType: String(a.contentType ?? 'application/octet-stream'), data: a.data, url: a.url });
+      }
+  }
+  return out;
+}
+
+function openAttachment(a: Attachment) {
+  if (a.data) {
+    const bin = atob(a.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    // Files from other hospitals are untrusted: only PDFs, images and plain text open in the browser
+    // (a blob: URL runs in this site's origin); anything else is saved as a download.
+    const safe = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)$/i.test(a.contentType);
+    const url = URL.createObjectURL(new Blob([bytes], { type: safe ? a.contentType : 'application/octet-stream' }));
+    if (safe) window.open(url, '_blank', 'noopener');
+    else {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = a.title.replace(/[^\w.-]+/g, '_') || 'attachment';
+      link.click();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } else if (a.url && /^https:\/\//.test(a.url)) window.open(a.url, '_blank', 'noopener,noreferrer');
+}
+
 interface ExternalData {
   requests: ConsentRequestRow[];
   consents: ConsentRow[];
@@ -85,6 +128,15 @@ const isoDay = (d: Date) => d.toISOString().slice(0, 10);
  * their ABHA app; once granted, the records arrive encrypted, are decrypted here, and are kept
  * only until the consent allows.
  */
+const KEEP_OPTIONS: [number, string][] = [
+  [2, '2 minutes (testing)'],
+  [60, '1 hour'],
+  [1440, '1 day'],
+  [7 * 1440, '7 days'],
+  [30 * 1440, '30 days'],
+  [90 * 1440, '90 days'],
+];
+
 export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFetch; patientId: string }) {
   const [abdm, setAbdm] = useState<{ enabled: boolean; abhaAddress: string | null } | null>(null);
   const [data, setData] = useState<ExternalData | null>(null);
@@ -94,7 +146,7 @@ export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFet
   const [from, setFrom] = useState(isoDay(new Date(Date.now() - 2 * 365 * 86_400_000)));
   const [to, setTo] = useState(isoDay(new Date()));
   const [purpose, setPurpose] = useState('CAREMGT');
-  const [keepDays, setKeepDays] = useState(7);
+  const [keepMinutes, setKeepMinutes] = useState(7 * 1440);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -141,7 +193,7 @@ export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFet
 
   const submit = () =>
     act(async () => {
-      await apiJson(apiFetch, '/abdm/hiu/consent-requests', { method: 'POST', json: { patientId, hiTypes: types, from, to, purpose, expiryDays: keepDays } });
+      await apiJson(apiFetch, '/abdm/hiu/consent-requests', { method: 'POST', json: { patientId, hiTypes: types, from, to, purpose, expiryMinutes: keepMinutes } });
       setFormOpen(false);
       setNotice('Consent request sent. The patient will see it in their ABHA app; records appear here once they approve.');
     });
@@ -224,10 +276,10 @@ export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFet
             </label>
             <label className="text-xs font-medium text-slate-700">
               Keep records for
-              <select value={keepDays} onChange={(e) => setKeepDays(Number(e.target.value))} className="mt-1 block border border-slate-300 rounded-lg px-2 py-1 text-sm">
-                {[1, 7, 30, 90].map((d) => (
-                  <option key={d} value={d}>
-                    {d} {d === 1 ? 'day' : 'days'}
+              <select value={keepMinutes} onChange={(e) => setKeepMinutes(Number(e.target.value))} className="mt-1 block border border-slate-300 rounded-lg px-2 py-1 text-sm">
+                {KEEP_OPTIONS.map(([m, label]) => (
+                  <option key={m} value={m}>
+                    {label}
                   </option>
                 ))}
               </select>
@@ -255,7 +307,7 @@ export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFet
                     {r.hiTypes.map((t) => HI_TYPE_LABEL[t] ?? t).join(', ')}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {day(r.from)} – {day(r.to)} · {r.purposeText} · asked {day(r.createdAt)} by {r.requesterName}
+                    {day(r.from)} – {day(r.to)} · {r.purposeText} · asked {day(r.createdAt)} by {r.requesterName} · expires {new Date(r.dataEraseAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                   </p>
                   {r.lastError && <p className="text-xs text-rose-700">{r.lastError}</p>}
                 </div>
@@ -331,8 +383,24 @@ export function ExternalRecordsPanel({ apiFetch, patientId }: { apiFetch: ApiFet
                           )}
                         </div>
                       ))}
+                      {!!r.summary.attachments && !raw[r.id] && (
+                        <p className="text-xs text-slate-600">
+                          {r.summary.attachments} attached {r.summary.attachments === 1 ? 'file' : 'files'} (scanned report or PDF). Open the full document to view.
+                        </p>
+                      )}
+                      {raw[r.id] !== undefined && raw[r.id] !== null && attachmentsOf(raw[r.id]).length > 0 && (
+                        <ul className="space-y-1">
+                          {attachmentsOf(raw[r.id]).map((a, k) => (
+                            <li key={k}>
+                              <button type="button" onClick={() => openAttachment(a)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
+                                <FileText className="w-3.5 h-3.5" aria-hidden /> {a.title} <span className="font-normal text-slate-500">({a.contentType})</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       <button type="button" onClick={() => toggleRaw(r.id)} className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">
-                        <Download className="w-3.5 h-3.5" aria-hidden /> {raw[r.id] ? 'Hide' : 'Show'} the full FHIR document
+                        <Download className="w-3.5 h-3.5" aria-hidden /> {raw[r.id] ? 'Hide' : 'Show'} the full FHIR document{r.summary.attachments ? ' and attachments' : ''}
                       </button>
                       {raw[r.id] !== undefined && raw[r.id] !== null && (
                         <pre className="max-h-80 overflow-auto rounded bg-slate-900 text-slate-100 text-[11px] p-2">{JSON.stringify(raw[r.id], null, 2)}</pre>

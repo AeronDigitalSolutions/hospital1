@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   PageContainer,
@@ -34,6 +34,8 @@ import {
 } from 'lucide-react';
 import { ProtectedRoute } from '../../../components/ProtectedRoute';
 import { useAuth } from '../../../context/AuthContext';
+import { AbhaWizard, type AbhaSessionView } from '../../../lib/abha-wizard';
+import { apiJson } from '../../../lib/api';
 
 export default function NewPatientRegistrationPage() {
   const router = useRouter();
@@ -45,6 +47,15 @@ export default function NewPatientRegistrationPage() {
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
   const [registeredPatient, setRegisteredPatient] = useState<any | null>(null);
   const [copiedUhid, setCopiedUhid] = useState(false);
+
+  // ABHA (ABDM M1): fill the form from a verified ABHA and link it once registered.
+  const [abdmOn, setAbdmOn] = useState(false);
+  const [abhaOpen, setAbhaOpen] = useState(false);
+  const [abhaSession, setAbhaSession] = useState<AbhaSessionView | null>(null);
+  const [abhaLinkNote, setAbhaLinkNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    apiJson<{ enabled: boolean }>(apiFetch, '/abdm/status').then((r) => setAbdmOn(r.enabled), () => setAbdmOn(false));
+  }, [apiFetch]);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -118,6 +129,9 @@ export default function NewPatientRegistrationPage() {
     setDuplicateWarning([]);
     setShowDuplicateModal(false);
     setErrorMessage(null);
+    setAbhaSession(null);
+    setAbhaOpen(false);
+    setAbhaLinkNote(null);
     setFormData({
       firstName: '',
       middleName: '',
@@ -243,7 +257,7 @@ export default function NewPatientRegistrationPage() {
         payload.contacts.push({ type: 'EMAIL', value: formData.email, isPrimary: false });
       }
 
-      if (formData.abhaNumber) {
+      if (formData.abhaNumber && !abhaSession) {
         payload.identifiers.push({
           type: 'ABHA_NUMBER',
           value: formData.abhaNumber,
@@ -273,6 +287,14 @@ export default function NewPatientRegistrationPage() {
 
       const json = await res.json();
       if (json.success) {
+        if (abhaSession) {
+          try {
+            const r = await apiJson<{ abhaNumber: string; abhaAddress: string | null }>(apiFetch, `/abdm/abha-sessions/${abhaSession.id}/link`, { method: 'POST', json: { patientId: json.data.id } });
+            setAbhaLinkNote({ ok: true, text: `ABHA ${r.abhaNumber}${r.abhaAddress ? ` (${r.abhaAddress})` : ''} linked to this record.` });
+          } catch (err: any) {
+            setAbhaLinkNote({ ok: false, text: `Registered, but the ABHA could not be linked: ${err.message}. Link it from the patient page.` });
+          }
+        }
         setRegisteredPatient(json.data);
       } else {
         const errorDetail = json.error?.details?.map((d: any) => d.message).join(', ');
@@ -456,6 +478,12 @@ export default function NewPatientRegistrationPage() {
                 </div>
               </div>
 
+              {abhaLinkNote && (
+                <p role="status" className={`p-2 rounded border text-xs ${abhaLinkNote.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                  {abhaLinkNote.text}
+                </p>
+              )}
+
               {/* Linked External Identifiers */}
               {registeredPatient.identifiers && registeredPatient.identifiers.length > 0 && (
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs space-y-1">
@@ -583,6 +611,59 @@ export default function NewPatientRegistrationPage() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {abdmOn && (
+          <div className="bg-white p-4 border border-blue-200 rounded-lg shadow-sm space-y-3" data-testid="register-with-abha">
+            {abhaSession?.profile ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-emerald-800">
+                  <Shield className="w-3.5 h-3.5 inline mr-1" />
+                  Details filled from ABHA <span className="font-mono font-semibold">{abhaSession.profile.abhaNumber}</span>
+                  {abhaSession.profile.abhaAddress ? <> ({abhaSession.profile.abhaAddress})</> : null}. It will be linked when you register. Check the details below.
+                </p>
+                <button type="button" className="text-slate-600 hover:underline" onClick={() => setAbhaSession(null)}>
+                  Don’t link ABHA
+                </button>
+              </div>
+            ) : abhaOpen ? (
+              <AbhaWizard
+                apiFetch={apiFetch}
+                defaultMode="find"
+                defaultMobile={formData.phone}
+                onClose={() => setAbhaOpen(false)}
+                onUse={(sess) => {
+                  const pf = sess.prefill!;
+                  setFormData((f) => ({
+                    ...f,
+                    firstName: pf.firstName || f.firstName,
+                    middleName: pf.middleName || '',
+                    lastName: pf.lastName || f.lastName,
+                    gender: pf.gender !== 'UNKNOWN' ? pf.gender : f.gender,
+                    dateOfBirth: pf.dateOfBirth || f.dateOfBirth,
+                    isEstimatedDob: pf.isEstimatedDob,
+                    phone: pf.phone || f.phone,
+                    abhaNumber: sess.profile?.abhaNumber ?? '',
+                    ...(pf.address
+                      ? { addressLine1: pf.address.addressLine1, district: pf.address.district || f.district, state: pf.address.state ? pf.address.state.replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase()) : f.state, postalCode: pf.address.postalCode || f.postalCode }
+                      : {}),
+                  }));
+                  setAbhaSession(sess);
+                  setAbhaOpen(false);
+                }}
+              />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-600">
+                  <Shield className="w-3.5 h-3.5 inline mr-1 text-blue-600" />
+                  Register with ABHA: create one with Aadhaar, or find the patient’s ABHA by mobile, Aadhaar or ABHA address to fill this form.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setAbhaOpen(true)}>
+                  Use ABHA
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -752,6 +833,7 @@ export default function NewPatientRegistrationPage() {
             <FormField label="ABHA / Ayushman Bharat ID" hint="14-digit ABDM Health Number">
               <Input
                 value={formData.abhaNumber}
+                readOnly={!!abhaSession}
                 onChange={(e) => setFormData({ ...formData, abhaNumber: e.target.value })}
                 onBlur={checkDuplicates}
                 placeholder="e.g. 91-1234-5678-9012"

@@ -21,7 +21,7 @@ import { abdmEnabled, gatewayPost, hiuId } from './client.js';
 import { replyToGateway, storeConsent, type ConsentDetail } from './hip.service.js';
 import * as fidelius from './fidelius.js';
 
-export const HI_TYPES = ['OPConsultation', 'Prescription', 'DiagnosticReport', 'DischargeSummary', 'ImmunizationRecord', 'HealthDocumentRecord', 'WellnessRecord'] as const;
+export const HI_TYPES = ['OPConsultation', 'Prescription', 'DiagnosticReport', 'DischargeSummary', 'ImmunizationRecord', 'HealthDocumentRecord', 'WellnessRecord', 'Invoice'] as const;
 /** ABDM purpose of use codes. */
 export const PURPOSES: Record<string, string> = {
   CAREMGT: 'Care Management',
@@ -56,7 +56,7 @@ export function dataPushUrl() {
 
 export async function createConsentRequest(
   auth: AuthContext,
-  input: { patientId: string; purpose?: string; hiTypes: string[]; from: string; to: string; expiryDays?: number },
+  input: { patientId: string; purpose?: string; hiTypes: string[]; from: string; to: string; expiryDays?: number; expiryMinutes?: number },
   requestId?: string
 ) {
   requireOn();
@@ -68,8 +68,11 @@ export async function createConsentRequest(
   const to = new Date(input.to);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw new ValidationError('Give a valid date range (from before to)');
   if (to > new Date(Date.now() + 86_400_000)) throw new ValidationError('The date range cannot end in the future');
-  const days = Math.min(Math.max(Number(input.expiryDays ?? 7), 1), 90);
-  const dataEraseAt = new Date(Date.now() + days * 86_400_000);
+  // Minutes are for short-lived consents (the ABDM sandbox checks expiry with a 2-minute consent).
+  const minutes = input.expiryMinutes != null && Number.isFinite(Number(input.expiryMinutes))
+    ? Math.min(Math.max(Math.round(Number(input.expiryMinutes)), 2), 90 * 1440)
+    : Math.min(Math.max(Number(input.expiryDays ?? 7), 1), 90) * 1440;
+  const dataEraseAt = new Date(Date.now() + minutes * 60_000);
 
   const p = await prisma.patient.findUnique({ where: { id: input.patientId }, include: { identifiers: true } });
   if (!p || p.deletedAt) throw new NotFoundError('Patient not found');
@@ -442,7 +445,9 @@ export function summariseBundle(b: any) {
           .slice(0, 50),
       }))
     : [];
-  return { title: String(comp?.title ?? comp?.type?.text ?? 'Health record'), date: comp?.date ?? b?.timestamp ?? null, facility: org?.name ?? null, sections };
+  // Unstructured content (scanned reports, PDFs) arrives as attachments; the full document has them.
+  const attachments = entries.reduce((n, r) => n + (r.resourceType === 'Binary' ? 1 : r.resourceType === 'DocumentReference' ? (Array.isArray(r.content) ? r.content.filter((c: any) => c?.attachment?.data || c?.attachment?.url).length : 0) : 0), 0);
+  return { title: String(comp?.title ?? comp?.type?.text ?? 'Health record'), date: comp?.date ?? b?.timestamp ?? null, facility: org?.name ?? null, sections, attachments };
 }
 
 function describeResource(r: any): string | null {

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Link2, Loader2, MessageSquare, ShieldCheck, XCircle } from 'lucide-react';
 import { apiJson, type ApiFetch } from './api';
+import { AbhaWizard } from './abha-wizard';
 
 export interface AbdmPatientStatus {
   enabled: boolean;
@@ -55,6 +56,7 @@ export function AbhaPanel({ apiFetch, patientId, canEdit, patientName, onLinked 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [wizard, setWizard] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -154,13 +156,16 @@ export function AbhaPanel({ apiFetch, patientId, canEdit, patientName, onLinked 
         </div>
       ) : !status.enabled ? (
         <p className="text-xs text-slate-500">ABDM is not switched on for this hospital yet.</p>
-      ) : step === 'idle' ? (
+      ) : step === 'idle' && !wizard ? (
         <div className="space-y-2">
           <p className="text-xs text-slate-600">No ABHA linked. Linking lets the patient see this hospital's records in their ABHA app.</p>
           {canEdit && (
             <div className="flex flex-col items-start gap-1.5">
               <button type="button" onClick={() => setStep('number')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline">
-                <Link2 className="w-4 h-4" aria-hidden /> Verify and link ABHA
+                <Link2 className="w-4 h-4" aria-hidden /> Verify and link ABHA number
+              </button>
+              <button type="button" onClick={() => setWizard(true)} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline">
+                <ShieldCheck className="w-4 h-4" aria-hidden /> Create ABHA, or find it by mobile, Aadhaar or ABHA address
               </button>
               <button
                 type="button"
@@ -184,6 +189,20 @@ export function AbhaPanel({ apiFetch, patientId, canEdit, patientName, onLinked 
           )}
         </div>
       ) : null}
+
+      {!linked && status.enabled && wizard && (
+        <AbhaWizard
+          apiFetch={apiFetch}
+          patientId={patientId}
+          onClose={() => setWizard(false)}
+          onLinked={async (r) => {
+            setWizard(false);
+            setNotice(`ABHA linked. ${r.careContextsQueued ? `${r.careContextsQueued} existing record${r.careContextsQueued === 1 ? '' : 's'} will be shared to the patient's ABHA.` : ''}`);
+            await load();
+            onLinked?.();
+          }}
+        />
+      )}
 
       {!linked && status.enabled && step !== 'idle' && (
         <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-white">

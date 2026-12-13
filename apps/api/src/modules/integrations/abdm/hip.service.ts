@@ -100,7 +100,7 @@ async function findPatientForDiscovery(pt: NonNullable<DiscoverBody['patient']>)
     take: 20,
   });
   const g = String(pt.gender ?? '').slice(0, 1).toUpperCase();
-  const fits = candidates.filter((c) => !demographicMismatches(c, { name: pt.name!, gender: g, yearOfBirth: Number(pt.yearOfBirth) || null }).length);
+  const fits = candidates.filter((c) => !demographicMismatches(c, { name: pt.name!, gender: g, yearOfBirth: Number(pt.yearOfBirth) || null }, 5).length);
   // More than one plausible record: refuse rather than risk showing someone else's records.
   if (fits.length !== 1) return null;
   return { patientId: fits[0]!.id, matchedBy: mr && fits[0]!.uhid === mr ? 'MR' : 'MOBILE' };

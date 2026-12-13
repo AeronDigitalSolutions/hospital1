@@ -150,6 +150,194 @@ export async function abhaProfile(xToken: string): Promise<AbhaProfile> {
 }
 
 // ---------------------------------------------------------------------------
+// ABHA (M1): creation with Aadhaar OTP, find by mobile, login by Aadhaar / ABHA address
+// Request shapes follow the ABDM v3 ABHA APIs (NHA OpenAPI, hiecm-m1).
+// ---------------------------------------------------------------------------
+
+/** RSA-OAEP encryption of an identifier for ABDM. Only ABDM can read the result. */
+export const encryptForAbdm = (value: string) => encrypt(value);
+
+async function abhaPost<T>(path: string, body: unknown, extra: Record<string, string> = {}) {
+  requireAbdm();
+  const { headers } = await gatewayHeaders(extra);
+  return (await httpJson<T>(`${abha()}${path}`, { headers, body })).body;
+}
+async function abhaGet<T>(path: string, extra: Record<string, string> = {}) {
+  requireAbdm();
+  const { headers } = await gatewayHeaders(extra);
+  return (await httpJson<T>(`${abha()}${path}`, { headers })).body;
+}
+const otpAuth = (scope: string[], txnId: string, otpValue: string, extra: Record<string, string> = {}) => ({
+  scope,
+  authData: { authMethods: ['otp'], otp: { timeStamp: new Date().toISOString(), txnId, otpValue, ...extra } },
+});
+const needTxn = <T extends { txnId?: string }>(b: T | null, what: string) => {
+  if (!b?.txnId) throw new IntegrationError(`ABHA: ${what} returned no transaction id`, true);
+  return b as T & { txnId: string };
+};
+
+export interface RawAbhaProfile {
+  [k: string]: any;
+}
+
+/** Enrolment: OTP to the Aadhaar-registered mobile. `encAadhaar` is already encrypted. */
+export async function enrolRequestAadhaarOtp(encAadhaar: string) {
+  return needTxn(await abhaPost<{ txnId?: string; message?: string }>('/v3/enrollment/request/otp', { txnId: '', scope: ['abha-enrol'], loginHint: 'aadhaar', loginId: encAadhaar, otpSystem: 'aadhaar' }), 'the Aadhaar OTP request');
+}
+
+/** Enrolment: verify the Aadhaar OTP; creates the ABHA (or returns the existing one). */
+export async function enrolByAadhaar(txnId: string, otp: string, mobile: string) {
+  const b = await abhaPost<{ txnId?: string; message?: string; isNew?: boolean; ABHAProfile?: RawAbhaProfile; tokens?: { token?: string; expiresIn?: number } }>('/v3/enrollment/enrol/byAadhaar', {
+    authData: { authMethods: ['otp'], otp: { timeStamp: new Date().toISOString(), txnId, otpValue: await encrypt(otp), mobile } },
+    consent: { code: 'abha-enrollment', version: '1.4' },
+  });
+  if (!b?.ABHAProfile || !b.tokens?.token) throw new IntegrationError(b?.message || 'The OTP was not accepted', false, 401);
+  return { txnId: b.txnId ?? txnId, isNew: !!b.isNew, message: b.message ?? null, profile: b.ABHAProfile, token: b.tokens.token, expiresIn: b.tokens.expiresIn ?? 1800 };
+}
+
+/** Enrolment: the communication mobile differs from Aadhaar's; verify it with an ABDM OTP. */
+export async function enrolRequestMobileOtp(txnId: string, mobile: string) {
+  return needTxn(await abhaPost<{ txnId?: string; message?: string }>('/v3/enrollment/request/otp', { txnId, scope: ['abha-enrol', 'mobile-verify'], loginHint: 'mobile', loginId: await encrypt(mobile), otpSystem: 'abdm' }), 'the mobile OTP request');
+}
+export async function enrolVerifyMobileOtp(txnId: string, otp: string) {
+  const b = await abhaPost<{ txnId?: string; authResult?: string; message?: string }>('/v3/enrollment/auth/byAbdm', otpAuth(['abha-enrol', 'mobile-verify'], txnId, await encrypt(otp)));
+  if (b?.authResult !== 'success') throw new IntegrationError(b?.message || 'The OTP was not accepted', false, 401);
+  return { txnId: b.txnId ?? txnId, message: b.message ?? null };
+}
+
+export async function enrolAddressSuggestions(txnId: string) {
+  const b = await abhaGet<{ abhaAddressList?: string[] }>('/v3/enrollment/enrol/suggestion', { TRANSACTION_ID: txnId });
+  return Array.isArray(b?.abhaAddressList) ? b.abhaAddressList.map(String) : [];
+}
+export async function enrolSetAbhaAddress(txnId: string, abhaAddress: string) {
+  const b = await abhaPost<{ healthIdNumber?: string; preferredAbhaAddress?: string }>('/v3/enrollment/enrol/abha-address', { txnId, abhaAddress, preferred: 1 });
+  if (!b?.preferredAbhaAddress) throw new IntegrationError('ABHA: the address was not accepted', false);
+  return { abhaNumber: b.healthIdNumber ?? null, abhaAddress: b.preferredAbhaAddress };
+}
+
+export interface FoundAccount {
+  index: number;
+  abhaNumber: string;
+  name: string;
+  gender: string;
+  kycVerified: boolean;
+  authMethods: string[];
+}
+
+/** Find ABHA: every ABHA registered with this mobile (masked). */
+export async function searchAbhaByMobile(mobile: string) {
+  const raw = await abhaPost<any>('/v3/profile/account/abha/search', { scope: ['search-abha'], mobile: await encrypt(mobile) });
+  const b = Array.isArray(raw) ? raw[0] : raw;
+  const list: any[] = Array.isArray(b?.ABHA) ? b.ABHA : [];
+  return {
+    txnId: needTxn(b, 'the ABHA search').txnId,
+    accounts: list.map((a): FoundAccount => ({ index: Number(a.index), abhaNumber: String(a.ABHANumber ?? ''), name: String(a.name ?? ''), gender: String(a.gender ?? ''), kycVerified: String(a.kycVerified) === 'true', authMethods: Array.isArray(a.authMethods) ? a.authMethods.map(String) : [] })),
+  };
+}
+
+export type LoginKind = 'index-mobile' | 'index-aadhaar' | 'aadhaar';
+
+/** Login OTP for an account found by mobile (index) or for an Aadhaar number. */
+export async function loginRequestOtp(kind: LoginKind, encLoginId: string, txnId?: string) {
+  const body =
+    kind === 'aadhaar'
+      ? { scope: ['abha-login', 'aadhaar-verify'], loginHint: 'aadhaar', loginId: encLoginId, otpSystem: 'aadhaar' }
+      : { scope: ['abha-login', 'search-abha', kind === 'index-aadhaar' ? 'aadhaar-verify' : 'mobile-verify'], loginHint: 'index', loginId: encLoginId, otpSystem: kind === 'index-aadhaar' ? 'aadhaar' : 'abdm', txnId };
+  return needTxn(await abhaPost<{ txnId?: string; message?: string }>('/v3/profile/login/request/otp', body), 'the OTP request');
+}
+
+export async function loginVerifyOtp(kind: LoginKind, txnId: string, otp: string) {
+  const scope = ['abha-login', kind === 'index-mobile' ? 'mobile-verify' : 'aadhaar-verify'];
+  const b = await abhaPost<{ authResult?: string; token?: string; expiresIn?: number; message?: string; accounts?: any[] }>('/v3/profile/login/verify', otpAuth(scope, txnId, await encrypt(otp)));
+  if (b?.authResult !== 'success' || !b.token) throw new IntegrationError(b?.message || 'The OTP was not accepted', false, 401);
+  return { token: b.token, expiresIn: b.expiresIn ?? 1800, accounts: Array.isArray(b.accounts) ? b.accounts : [] };
+}
+
+/** Raw profile for the X-token (ABHA number login family). */
+export async function abhaRawProfile(xToken: string) {
+  return (await abhaGet<RawAbhaProfile>('/v3/profile/account', { 'X-token': `Bearer ${xToken}` })) ?? {};
+}
+
+/** ABHA address (PHR) login. */
+export async function phrSearch(abhaAddress: string) {
+  const b = await abhaPost<{ healthIdNumber?: string; abhaAddress?: string; authMethods?: string[]; fullName?: string; mobile?: string; status?: string }>('/v3/phr/web/login/abha/search', { abhaAddress });
+  return { abhaAddress: b?.abhaAddress ?? abhaAddress, authMethods: b?.authMethods ?? [], name: b?.fullName ?? null, mobile: b?.mobile ?? null, status: b?.status ?? null };
+}
+export async function phrRequestOtp(encAddress: string, method: OtpMethod) {
+  return needTxn(
+    await abhaPost<{ txnId?: string; message?: string }>('/v3/phr/web/login/abha/request/otp', { scope: ['abha-address-login', method === 'aadhaar' ? 'aadhaar-verify' : 'mobile-verify'], loginHint: 'abha-address', loginId: encAddress, otpSystem: method === 'aadhaar' ? 'aadhaar' : 'abdm' }),
+    'the OTP request'
+  );
+}
+export async function phrVerifyOtp(txnId: string, otp: string, method: OtpMethod) {
+  const b = await abhaPost<{ authResult?: string; message?: string; tokens?: { token?: string; expiresIn?: number } }>('/v3/phr/web/login/abha/verify', otpAuth(['abha-address-login', method === 'aadhaar' ? 'aadhaar-verify' : 'mobile-verify'], txnId, await encrypt(otp)));
+  if (b?.authResult !== 'success' || !b.tokens?.token) throw new IntegrationError(b?.message || 'The OTP was not accepted', false, 401);
+  return { token: b.tokens.token, expiresIn: b.tokens.expiresIn ?? 1800 };
+}
+export async function phrRawProfile(xToken: string) {
+  return (await abhaGet<RawAbhaProfile>('/v3/phr/web/login/profile/abha-profile', { 'X-token': `Bearer ${xToken}` })) ?? {};
+}
+
+/** ABHA card (ABHA number login) or PHR card (ABHA address login) as an image or PDF. */
+export async function abhaCard(xToken: string, kind: 'abha' | 'phr'): Promise<{ contentType: string; bytes: Buffer }> {
+  requireAbdm();
+  const { headers } = await gatewayHeaders({ 'X-token': `Bearer ${xToken}` });
+  const path = kind === 'phr' ? '/v3/phr/web/login/profile/abha/phr-card' : '/v3/profile/account/abha-card';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(`${abha()}${path}`, { headers: { ...headers, Accept: 'image/png, application/pdf, */*' }, signal: controller.signal });
+    if (!res.ok) throw new IntegrationError(`ABHA card: ABDM answered ${res.status}`, res.status >= 500, res.status);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const ct = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    const contentType = /^(image\/(png|jpeg)|application\/pdf)$/.test(ct) ? ct : bytes.subarray(0, 4).toString() === '%PDF' ? 'application/pdf' : 'image/png';
+    return { contentType, bytes };
+  } catch (e) {
+    if (e instanceof IntegrationError) throw e;
+    throw new IntegrationError(`ABHA card: ${(e as Error).name === 'AbortError' ? 'timed out' : (e as Error).message}`, true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One profile shape for both ABHA number and ABHA address profiles. */
+export function toAbhaProfile(p: RawAbhaProfile): AbhaProfile & { middleName?: string; photo: string | null } {
+  const pad = (v: unknown) => (v ? String(v).padStart(2, '0') : null);
+  let yob = Number(p.yearOfBirth) || null;
+  let dob: string | null = yob && pad(p.monthOfBirth) && pad(p.dayOfBirth) ? `${yob}-${pad(p.monthOfBirth)}-${pad(p.dayOfBirth)}` : null;
+  // Enrolment returns dob as DD-MM-YYYY.
+  const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(p.dob ?? p.dateOfBirth ?? ''));
+  if (!dob && m) {
+    dob = `${m[3]}-${m[2]}-${m[1]}`;
+    yob = Number(m[3]);
+  }
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(p.dob ?? p.dateOfBirth ?? ''));
+  if (!dob && iso) {
+    dob = iso[0];
+    yob = Number(iso[1]);
+  }
+  const phr = Array.isArray(p.phrAddress) ? p.phrAddress[0] : null;
+  return {
+    abhaNumber: String(p.ABHANumber ?? p.abhaNumber ?? p.healthIdNumber ?? ''),
+    abhaAddress: p.preferredAbhaAddress ?? p.abhaAddress ?? phr ?? null,
+    name: String(p.name ?? p.fullName ?? [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' ')),
+    firstName: p.firstName ?? undefined,
+    middleName: p.middleName || undefined,
+    lastName: p.lastName ?? undefined,
+    gender: String(p.gender ?? ''),
+    yearOfBirth: yob,
+    dateOfBirth: dob,
+    mobile: p.mobile ?? null,
+    address: p.address ?? null,
+    district: p.districtName ?? null,
+    state: p.stateName ?? null,
+    pincode: p.pinCode ?? p.pincode ?? null,
+    status: p.status ?? p.abhaStatus ?? undefined,
+    photo: typeof (p.photo ?? p.profilePhoto) === 'string' && (p.photo ?? p.profilePhoto).length < 400_000 ? (p.photo ?? p.profilePhoto) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Callback authentication: the gateway signs each callback with an RS256 JWT.
 // ---------------------------------------------------------------------------
 

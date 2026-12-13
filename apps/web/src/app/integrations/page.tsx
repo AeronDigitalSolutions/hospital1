@@ -5,6 +5,7 @@ import { ProtectedRoute } from '../../components/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { PageContainer, Button } from '@chikitsaalye/ui';
 import { apiJson } from '../../lib/api';
+import { AbdmRegistryPanel } from '../../lib/abdm-registry';
 import { IntegrationCards, MessageTable, ShareQueue, type IntegrationStatus } from '../../lib/integrations';
 import { AlertTriangle, Play, RefreshCw } from 'lucide-react';
 
@@ -12,7 +13,7 @@ export default function IntegrationsPage() {
   const { apiFetch, hasPermission } = useAuth();
   const isAdmin = hasPermission('ADMIN.ACCESS');
   const canDesk = hasPermission('PATIENT.READ');
-  const [tab, setTab] = useState<'queue' | 'console'>('queue');
+  const [tab, setTab] = useState<'queue' | 'console' | 'registry'>('queue');
   const [abdmOn, setAbdmOn] = useState<boolean | null>(null);
   const [status, setStatus] = useState<IntegrationStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +82,7 @@ export default function IntegrationsPage() {
         <div className="space-y-4">
           {canDesk && isAdmin && (
             <div role="tablist" aria-label="Sections" className="flex gap-1 border-b border-slate-200">
-              {([['queue', 'Scan & Share queue'], ['console', 'Integration console']] as const).map(([k, label]) => (
+              {([['queue', 'Scan & Share queue'], ['console', 'Integration console'], ...(abdmOn ? ([['registry', 'ABDM registries']] as const) : [])] as const).map(([k, label]) => (
                 <button
                   key={k}
                   role="tab"
@@ -103,6 +104,14 @@ export default function IntegrationsPage() {
               <ShareQueue apiFetch={apiFetch} canRegister={hasPermission('PATIENT.CREATE') && hasPermission('PATIENT.UPDATE')} />
             )
           )}
+
+          {!canDesk && isAdmin && abdmOn && tab !== 'registry' && (
+            <button type="button" onClick={() => setTab('registry')} className="text-sm text-blue-700 hover:underline">
+              ABDM registries (bridge, HFR) →
+            </button>
+          )}
+
+          {tab === 'registry' && isAdmin && abdmOn && <AbdmRegistryPanel apiFetch={apiFetch} />}
 
           {tab === 'console' && isAdmin && (
             <div className="space-y-4">

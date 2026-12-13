@@ -33,6 +33,21 @@ import {
   refetchRecords,
   refreshConsentStatus,
 } from './hiu.service.js';
+import {
+  abhaInfo,
+  addressSuggestions,
+  chooseAddress,
+  endSession,
+  getSession,
+  linkSession,
+  resendOtp,
+  selectAccount,
+  sessionCard,
+  startCreate,
+  startFindByMobile,
+  startLogin,
+  verifySessionOtp,
+} from './abha.service.js';
 
 const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
@@ -77,6 +92,68 @@ abdmRouter.get(
   wrap(async (req, res) => sendSuccess(req, res, await patientAbdmStatus(req.params.id)))
 );
 
+// --- ABHA creation, find by mobile, login by Aadhaar / ABHA address (M1) ---
+const ABHA_DESK = requirePermission('PATIENT.READ', 'PATIENT.UPDATE');
+abdmRouter.get('/abha-sessions/info', ABHA_DESK, (req, res) => sendSuccess(req, res, abhaInfo()));
+abdmRouter.post(
+  '/abha-sessions/create',
+  ABHA_DESK,
+  wrap(async (req, res) => {
+    const b = req.body ?? {};
+    sendSuccess(req, res, await startCreate(req.auth!, { aadhaar: String(b.aadhaar ?? ''), consentAgreed: b.consentAgreed === true, consentVersion: str(b.consentVersion), patientId: str(b.patientId) }, req.requestId), 201);
+  })
+);
+abdmRouter.post(
+  '/abha-sessions/find',
+  ABHA_DESK,
+  wrap(async (req, res) => sendSuccess(req, res, await startFindByMobile(req.auth!, { mobile: String(req.body?.mobile ?? ''), patientId: str(req.body?.patientId) }, req.requestId), 201))
+);
+abdmRouter.post(
+  '/abha-sessions/login',
+  ABHA_DESK,
+  wrap(async (req, res) => {
+    const b = req.body ?? {};
+    sendSuccess(req, res, await startLogin(req.auth!, { kind: b.kind, value: String(b.value ?? ''), method: b.method === 'aadhaar' ? 'aadhaar' : 'mobile', patientId: str(b.patientId) }, req.requestId), 201);
+  })
+);
+abdmRouter.get('/abha-sessions/:id', ABHA_DESK, wrap(async (req, res) => sendSuccess(req, res, await getSession(req.auth!, req.params.id))));
+abdmRouter.post(
+  '/abha-sessions/:id/select',
+  ABHA_DESK,
+  wrap(async (req, res) => sendSuccess(req, res, await selectAccount(req.auth!, req.params.id, { index: Number(req.body?.index), method: req.body?.method === 'aadhaar' ? 'aadhaar' : 'mobile' }, req.requestId)))
+);
+abdmRouter.post('/abha-sessions/:id/resend', ABHA_DESK, wrap(async (req, res) => sendSuccess(req, res, await resendOtp(req.auth!, req.params.id, req.requestId))));
+abdmRouter.post(
+  '/abha-sessions/:id/verify',
+  ABHA_DESK,
+  wrap(async (req, res) => sendSuccess(req, res, await verifySessionOtp(req.auth!, req.params.id, { otp: String(req.body?.otp ?? ''), mobile: str(req.body?.mobile) }, req.requestId)))
+);
+abdmRouter.get('/abha-sessions/:id/suggestions', ABHA_DESK, wrap(async (req, res) => sendSuccess(req, res, await addressSuggestions(req.auth!, req.params.id))));
+abdmRouter.post(
+  '/abha-sessions/:id/address',
+  ABHA_DESK,
+  wrap(async (req, res) => sendSuccess(req, res, await chooseAddress(req.auth!, req.params.id, { abhaAddress: String(req.body?.abhaAddress ?? '') }, req.requestId)))
+);
+abdmRouter.get(
+  '/abha-sessions/:id/card',
+  ABHA_DESK,
+  wrap(async (req, res) => {
+    const card = await sessionCard(req.auth!, req.params.id, req.requestId);
+    res.setHeader('Content-Type', card.contentType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="abha-card.${card.contentType === 'application/pdf' ? 'pdf' : card.contentType === 'image/jpeg' ? 'jpg' : 'png'}"`);
+    res.status(200).end(card.bytes);
+  })
+);
+abdmRouter.post(
+  '/abha-sessions/:id/link',
+  ABHA_DESK,
+  wrap(async (req, res) =>
+    sendSuccess(req, res, await linkSession(req.auth!, req.params.id, { patientId: str(req.body?.patientId), confirmMismatch: req.body?.confirmMismatch === true, reason: str(req.body?.reason) }, req.requestId))
+  )
+);
+abdmRouter.post('/abha-sessions/:id/end', ABHA_DESK, wrap(async (req, res) => sendSuccess(req, res, await endSession(req.auth!, req.params.id))));
+
 abdmRouter.get(
   '/share-requests',
   requirePermission('PATIENT.READ'),
@@ -114,7 +191,7 @@ abdmRouter.post(
     sendSuccess(
       req,
       res,
-      await createConsentRequest(req.auth!, { patientId: b.patientId, purpose: str(b.purpose), hiTypes: Array.isArray(b.hiTypes) ? b.hiTypes.map(String) : [], from: String(b.from ?? ''), to: String(b.to ?? ''), expiryDays: b.expiryDays }, req.requestId),
+      await createConsentRequest(req.auth!, { patientId: b.patientId, purpose: str(b.purpose), hiTypes: Array.isArray(b.hiTypes) ? b.hiTypes.map(String) : [], from: String(b.from ?? ''), to: String(b.to ?? ''), expiryDays: b.expiryDays, expiryMinutes: b.expiryMinutes }, req.requestId),
       201
     );
   })

@@ -2305,3 +2305,39 @@ model AbdmHealthRecord {
   @@index([consentRowId])
   @@map("abdm_health_records")
 }
+
+/// Desk sessions for ABHA creation (Aadhaar OTP), finding an ABHA by mobile, and login by
+/// Aadhaar number or ABHA address (ABDM M1). Short-lived: the X-token and profile are cleared
+/// when the session ends or expires.
+model AbhaSession {
+  id              String    @id @default(uuid())
+  /// CREATE | FIND_MOBILE | LOGIN_AADHAAR | LOGIN_ADDRESS
+  flow            String
+  /// OTP_SENT, SELECT_ACCOUNT, MOBILE_OTP_SENT, NEEDS_ADDRESS, VERIFIED, LINKED, FAILED, EXPIRED
+  step            String
+  userId          String
+  /// Patient the desk started from, if any (else the profile fills a new registration).
+  patientId       String?
+  txnId           String
+  /// abdm | aadhaar
+  otpSystem       String
+  maskedId        String
+  /// The identifier encrypted with ABDM's public key, kept only to resend the OTP. We cannot read it back.
+  loginRef        String?
+  otpSentAt       DateTime
+  resends         Int       @default(0)
+  attempts        Int       @default(0)
+  /// Search results, chosen account, communication mobile, profile and suggestions.
+  data            Json?
+  xToken          String?
+  tokenExpiresAt  DateTime?
+  /// sha256 of the consent text the patient agreed to (ABHA creation), and when.
+  consentHash     String?
+  consentAt       DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("abha_sessions")
+}

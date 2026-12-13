@@ -103,6 +103,20 @@ describe('Phase 9: ABDM HIP (M2) and HIU (M3)', () => {
       expect(d.body.error.code).toBe('ABDM-1010');
     });
 
+    it('age within five years still matches; further apart does not', async () => {
+      const near = await discover({ id: abhaAddress, name: `Kavita ${last}`, gender: 'F', yearOfBirth: 1992, verifiedIdentifiers: [{ type: 'MOBILE', value: mobile }] });
+      expect(near.body?.error).toBeUndefined();
+      const far = await discover({ id: abhaAddress, name: `Kavita ${last}`, gender: 'F', yearOfBirth: 1995, verifiedIdentifiers: [{ type: 'MOBILE', value: mobile }] });
+      expect(far.body.error.code).toBe('ABDM-1010');
+    });
+
+    it('a new record for a patient without ABHA sends the deep-link SMS automatically, once a day', async () => {
+      const msgs = await prisma.integrationMessage.findMany({ where: { patientId, kind: 'ABDM_DEEPLINK_SMS' } });
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]!.status).toBe('SUCCEEDED');
+      expect(abdm.received.some((x) => x.path.endsWith('/links/sms/notify2') && x.body.notification.phoneNo === mobile)).toBe(true);
+    });
+
     it('init refuses records that were not offered', async () => {
       const rid = randomUUID();
       await abdm.gatewayCall('/api/v3/hip/link/care-context/init', { transactionId, abhaAddress, patient: [{ referenceNumber: patientId, careContexts: [{ referenceNumber: 'consultation:not-yours' }], hiType: 'OPConsultation', count: 1 }] }, { requestId: rid });
@@ -395,6 +409,20 @@ describe('Phase 9: ABDM HIP (M2) and HIU (M3)', () => {
       await abdm.deny(row!.consentRequestId!);
       await drain();
       expect((await prisma.abdmConsentRequest.findUnique({ where: { id: r.body.data.id } }))?.status).toBe('DENIED');
+    });
+
+    it('accepts all eight health-information types and a short (2-minute) consent expiry', async () => {
+      const opts = await request(app).get('/api/v1/abdm/hiu/options').set(auth(doctor));
+      expect(opts.body.data.hiTypes).toHaveLength(8);
+      expect(opts.body.data.hiTypes).toContain('Invoice');
+      const r = await request(app).post('/api/v1/abdm/hiu/consent-requests').set(auth(doctor)).send({ patientId, hiTypes: opts.body.data.hiTypes, from: '2020-01-01', to: new Date().toISOString().slice(0, 10), expiryMinutes: 2 });
+      expect(r.status).toBe(201);
+      const left = new Date(r.body.data.dataEraseAt).getTime() - Date.now();
+      expect(left).toBeGreaterThan(60_000);
+      expect(left).toBeLessThanOrEqual(120_000);
+      await drain();
+      const sent = [...abdm.received].reverse().find((x) => x.path.endsWith('/consent/v3/request/init'))!;
+      expect(sent.body.consent.hiTypes).toContain('Invoice');
     });
 
     it('records are erased once the consent’s data-erase time passes', async () => {

@@ -25,6 +25,7 @@ export default defineConfig({
       ABDM_MODE: 'sandbox',
       ABDM_GATEWAY_URL: 'http://127.0.0.1:4620/gateway',
       ABDM_ABHA_URL: 'http://127.0.0.1:4620/abha',
+      ABDM_FACILITY_URL: 'http://127.0.0.1:4620/hfr',
       ABDM_CLIENT_ID: 'test-client',
       ABDM_CLIENT_SECRET: 'test-secret-do-not-use',
       ABDM_HIP_ID: 'UPUMS-TEST-HIP',

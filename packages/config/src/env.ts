@@ -162,6 +162,8 @@ const envSchema = z
     ABDM_HIP_NAME: z.string().optional(),
     /** Id used when this hospital requests records as a Health Information User (HIU). Defaults to ABDM_HIP_ID. */
     ABDM_HIU_ID: z.string().optional(),
+    /** Health Facility / Professional Registry API base (sandbox by default). */
+    ABDM_FACILITY_URL: z.string().url().default('https://apihspsbx.abdm.gov.in/v4/int'),
     /**
      * Set to true only on a separate, internet-facing test server used for ABDM sandbox
      * certification (no real patients). Lets ABDM_MODE=sandbox run with NODE_ENV=production.
@@ -223,7 +225,7 @@ const envSchema = z
       if (cfg.ABDM_MODE !== 'off' && !cfg.PUBLIC_BASE_URL) {
         ctx.addIssue({ code: 'custom', path: ['PUBLIC_BASE_URL'], message: 'PUBLIC_BASE_URL is required with ABDM on (health records are pushed to it)' });
       }
-      if (cfg.ABDM_MODE === 'production' && /dev\.abdm|abhasbx|sbx/.test(cfg.ABDM_GATEWAY_URL + cfg.ABDM_ABHA_URL)) {
+      if (cfg.ABDM_MODE === 'production' && /dev\.abdm|abhasbx|sbx/.test(cfg.ABDM_GATEWAY_URL + cfg.ABDM_ABHA_URL + cfg.ABDM_FACILITY_URL)) {
         ctx.addIssue({ code: 'custom', path: ['ABDM_GATEWAY_URL'], message: 'ABDM_MODE=production needs the production gateway and ABHA URLs' });
       }
       if (cfg.APP_REVIEW_PHONE && !cfg.APP_REVIEW_OTP) {
