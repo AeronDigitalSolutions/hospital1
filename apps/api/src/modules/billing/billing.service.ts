@@ -319,7 +319,12 @@ export class BillingService {
       const amount = money(input.amount);
       if (amount <= 0) throw new ValidationError('Amount must be positive');
       if (amount > due + 0.001) throw new ValidationError(`Amount is more than the balance due (₹${due})`);
-      if (input.method !== 'CASH' && !input.reference?.trim()) throw new ValidationError('Enter the card/UPI transaction reference');
+      if (input.method !== 'CASH' && !input.reference?.trim()) throw new ValidationError('Enter the card RRN / UPI UTR of the transaction');
+      if (input.method !== 'CASH') {
+        // A UPI UTR / card RRN identifies one transaction: recording it twice would double-count it.
+        const dup = await tx.paymentTransaction.findUnique({ where: { transactionReference: input.reference!.trim() } });
+        if (dup) throw new ConflictError(`This transaction reference is already recorded on receipt ${dup.receiptNumber}`);
+      }
       const receipt = await tx.paymentTransaction.create({
         data: {
           receiptNumber: await nextNumber(tx, 'receipt_number_seq', 'REC'),
@@ -362,6 +367,10 @@ export class BillingService {
       if (amount <= 0) throw new ValidationError('Amount must be positive');
       if (amount > refundable + 0.001) throw new ValidationError(`Only ₹${refundable} can be refunded on this bill`);
       if (input.reason.trim().length < 3) throw new ValidationError('A reason is required');
+      if (input.reference?.trim()) {
+        const dup = await tx.paymentTransaction.findUnique({ where: { transactionReference: input.reference.trim() } });
+        if (dup) throw new ConflictError(`This reference is already recorded on ${dup.receiptNumber}`);
+      }
       const tr = await tx.paymentTransaction.create({
         data: {
           receiptNumber: await nextNumber(tx, 'receipt_number_seq', 'RFD'),

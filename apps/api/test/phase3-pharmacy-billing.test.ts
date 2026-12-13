@@ -304,6 +304,18 @@ describe('Phase 3: pharmacy and billing', () => {
       expect(inv.body.data).toMatchObject({ paidAmount: 230, status: 'PAID' });
     });
 
+    it('the same UPI/card reference cannot be recorded twice', async () => {
+      const used = await prisma.paymentTransaction.findFirst({ where: { invoiceId, paymentMethod: 'UPI' } });
+      const other = await request(app).post('/api/v1/billing/invoices').set(auth(cashier)).send({
+        patientId,
+        charges: [{ source: 'LAB', sourceRefId: (await prisma.labOrderItem.findFirst({ where: { labOrder: { patientId }, testName: { startsWith: 'Liver' } } }))!.id }],
+      });
+      const res = await request(app).post(`/api/v1/billing/invoices/${other.body.data.id}/payments`).set(auth(cashier)).send({ amount: 10, method: 'UPI', reference: used!.transactionReference });
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toMatch(/already recorded on receipt REC-/);
+      await request(app).post(`/api/v1/billing/invoices/${other.body.data.id}/cancel`).set(auth(cashier)).send({ reason: 'Test cleanup' });
+    });
+
     it('a paid bill cannot be cancelled', async () => {
       const res = await request(app).post(`/api/v1/billing/invoices/${invoiceId}/cancel`).set(auth(cashier)).send({ reason: 'Mistake' });
       expect(res.status).toBe(409);

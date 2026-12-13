@@ -1,3 +1,4 @@
+import type { Bill } from './types';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -42,3 +43,12 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 
 export const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s_])(\w)/g, (_, sp, c) => `${sp === '_' ? ' ' : sp}${c.toUpperCase()}`);
+
+export const BILL_STATUS: Record<Bill['status'], { label: string; tone: 'info' | 'success' | 'danger' | 'muted' | 'warning' }> = {
+  PENDING: { label: 'To pay', tone: 'warning' },
+  PARTIALLY_PAID: { label: 'Part paid', tone: 'warning' },
+  PAID: { label: 'Paid', tone: 'success' },
+  CANCELLED: { label: 'Cancelled', tone: 'muted' },
+};
+export const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+

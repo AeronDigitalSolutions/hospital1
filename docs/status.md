@@ -15,8 +15,8 @@ What actually works end-to-end today (API + database + web), versus what is only
 | IPD admission, transfer, discharge | Not built |
 | Emergency triage | Not built |
 | Nursing, medication administration | Not built |
-| Pharmacy, inventory | Not built |
-| Billing (counter invoices, refunds, packages, PM-JAY/insurance claims) | Not built (phase 3) |
+| Pharmacy: batch/expiry stock, GRN receipts, write-offs, stock ledger, FEFO dispensing against prescriptions, returns | **Working** (no purchase orders / supplier ledger / indents yet) |
+| Billing: unbilled charges (consultation, lab, imaging at tariff), invoices, cash/card/UPI collection, discounts with supervisor limit, refunds (supervisor), cashless scheme bills, cancellation, daily collection report; patient app bills with online payment | **Working**. Not built: IPD running bills/packages, PM-JAY/TPA claim submission, GST invoices |
 | OT, ICU | Not built |
 | Notifications, integrations (ABDM / FHIR / PACS), analytics | Not built |
 | Laboratory: ordering, sample barcodes, results with reference/critical flags, two-person verification, critical alerts | **Working** (API + lab screen + doctor view + patient app) |

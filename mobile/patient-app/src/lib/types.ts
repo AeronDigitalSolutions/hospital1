@@ -175,3 +175,22 @@ export interface PaymentStatus {
   paidAt: string | null;
   onlinePaymentEnabled: boolean;
 }
+
+export interface Bill {
+  id: string;
+  invoiceNumber: string;
+  status: 'PENDING' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED';
+  createdAt: string;
+  items: Array<{ id: string; description: string; source: string; quantity: number; unitPrice: number; total: number }>;
+  totalAmount: number;
+  discountAmount: number;
+  schemeCode: string | null;
+  schemeCoveredAmount: number;
+  payableAmount: number;
+  paidAmount: number;
+  refundedAmount: number;
+  balanceDue: number;
+  refundDue: number;
+  payments: Array<{ receiptNumber: string; type: 'PAYMENT' | 'REFUND'; amount: number; method: string; paidAt: string }>;
+  onlinePaymentEnabled?: boolean;
+}

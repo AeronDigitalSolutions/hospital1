@@ -140,3 +140,27 @@ export const FLAG_LABEL: Record<string, string> = {
   CRITICAL_LOW: 'LL critical',
   CRITICAL_HIGH: 'HH critical',
 };
+
+export interface InvoiceView {
+  id: string;
+  invoiceNumber: string;
+  status: 'PENDING' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED';
+  createdAt: string;
+  patient: { id: string; uhid: string; name: string };
+  items: Array<{ id: string; description: string; source: string; quantity: number; unitPrice: number; total: number }>;
+  totalAmount: number;
+  discountAmount: number;
+  discountReason?: string | null;
+  schemeCode: string | null;
+  schemeCoveredAmount: number;
+  payableAmount: number;
+  paidAmount: number;
+  refundedAmount: number;
+  balanceDue: number;
+  refundDue: number;
+  payments: Array<{ receiptNumber: string; type: 'PAYMENT' | 'REFUND'; amount: number; method: string; reference?: string | null; paidAt: string }>;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+}
+
+export const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
