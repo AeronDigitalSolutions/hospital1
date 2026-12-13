@@ -71,6 +71,9 @@ const PERMISSION_UPGRADES: Array<{ key: string; role: string; permissions: strin
   { key: 'perm-upgrade:2026-12-ipd-admit-doctor', role: SYSTEM_ROLES.DOCTOR, permissions: [SYSTEM_PERMISSIONS.IPD_ADMIT] },
   { key: 'perm-upgrade:2026-12-ipd-admit-desk', role: SYSTEM_ROLES.REGISTRATION_DESK, permissions: [SYSTEM_PERMISSIONS.IPD_ADMIT] },
   { key: 'perm-upgrade:2026-12-ipd-admin', role: SYSTEM_ROLES.HOSPITAL_ADMIN, permissions: [SYSTEM_PERMISSIONS.IPD_ACCESS, SYSTEM_PERMISSIONS.IPD_ADMIT] },
+  // Emergency: the desk registers arrivals (including unknown patients); admin oversight.
+  { key: 'perm-upgrade:2026-12-er-desk', role: SYSTEM_ROLES.REGISTRATION_DESK, permissions: [SYSTEM_PERMISSIONS.EMERGENCY_ACCESS] },
+  { key: 'perm-upgrade:2026-12-er-admin', role: SYSTEM_ROLES.HOSPITAL_ADMIN, permissions: [SYSTEM_PERMISSIONS.EMERGENCY_ACCESS] },
   { key: 'perm-upgrade:2026-12-pharmacy-counter', role: SYSTEM_ROLES.PHARMACIST, permissions: [SYSTEM_PERMISSIONS.BILLING_READ, SYSTEM_PERMISSIONS.BILLING_COLLECT] },
 ];
 

@@ -66,6 +66,11 @@ const admissionInclude = {
 } satisfies Prisma.AdmissionInclude;
 type AdmissionRow = Prisma.AdmissionGetPayload<{ include: typeof admissionInclude }>;
 
+/** Encounters billed on the stay: the admission, plus the emergency visit it came from. */
+function stayEncounters(a: { encounterId: string; source: string; sourceEncounterId: string | null }) {
+  return a.source === 'EMERGENCY' && a.sourceEncounterId ? [a.encounterId, a.sourceEncounterId] : [a.encounterId];
+}
+
 async function userNames(ids: Array<string | null | undefined>) {
   const list = Array.from(new Set(ids.filter((x): x is string => Boolean(x))));
   const users = await prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, fullName: true } });
@@ -176,6 +181,11 @@ export class IpdService {
     });
     const occupied = await prisma.admission.findMany({ where: { status: { in: ACTIVE } }, include: admissionInclude });
     const byBed = new Map(occupied.map((a) => [a.bedId, a]));
+    const erCases = await prisma.emergencyCase.findMany({
+      where: { status: { not: 'DISPOSED' }, bedId: { not: null } },
+      select: { id: true, caseNumber: true, bedId: true, acuity: true, patient: { select: { firstName: true, lastName: true, uhid: true } } },
+    });
+    const erByBed = new Map(erCases.map((c) => [c.bedId, c]));
     return wards
       .filter((w) => w.beds.length > 0)
       .map((w) => {
@@ -196,6 +206,9 @@ export class IpdService {
                   patient: { name: [a.patient.firstName, a.patient.lastName].join(' '), uhid: a.patient.uhid, gender: a.patient.gender },
                   admissionDate: a.admissionDate.toISOString(),
                 }
+              : null,
+            emergencyCase: erByBed.has(b.id)
+              ? (({ id, caseNumber, acuity, patient }) => ({ id, caseNumber, acuity, patient: { name: `${patient.firstName} ${patient.lastName}`, uhid: patient.uhid } }))(erByBed.get(b.id)!)
               : null,
           };
         });
@@ -411,7 +424,7 @@ export class IpdService {
       const inv = toInvoiceDto(await billingService.get(a.finalInvoiceId));
       return { final: true, invoice: inv, lines: [], total: inv.totalAmount, deposits: this.depositTotal(a), unpriced: [] as Charge[] };
     }
-    const charges = await billingService.unbilledCharges(a.patientId, { encounterId: a.encounterId });
+    const charges = await billingService.unbilledCharges(a.patientId, { encounterId: stayEncounters(a) });
     const bed = this.bedLines(a, new Date());
     const lines = [
       ...bed.map((l) => ({ source: 'BED', description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, total: money(l.unitPrice * l.quantity) })),
@@ -665,7 +678,7 @@ export class IpdService {
     const a = await this.active(id);
     if (a.status !== 'DISCHARGE_INITIATED') throw new ConflictError('The doctor must initiate discharge before the final bill');
     if (a.finalInvoiceId) throw new ConflictError('The final bill already exists');
-    const charges = await billingService.unbilledCharges(a.patientId, { encounterId: a.encounterId });
+    const charges = await billingService.unbilledCharges(a.patientId, { encounterId: stayEncounters(a) });
     const unpriced = charges.filter((c) => !c.priced);
     if (unpriced.length) throw new ValidationError(`No tariff for: ${unpriced.map((c) => c.description).join('; ')}. Add tariffs before the final bill.`);
     const bedLines = this.bedLines(a, new Date());

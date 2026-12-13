@@ -8,3 +8,4 @@ export * from './clinical.js';
 export * from './operations.js';
 export * from './opd.js';
 export * from './ipd.js';
+export * from './emergency.js';

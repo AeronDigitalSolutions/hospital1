@@ -94,11 +94,22 @@ async function nextNumber(tx: Prisma.TransactionClient, seq: 'invoice_number_seq
  * Current prices of an investigation from the tariff master: the STANDARD rate, and the lowest
  * scheme rate (rows whose rateType is not STANDARD), if any.
  */
+/** Catalogue service whose tariff prices the emergency evaluation charge. */
+export const ER_SERVICE_ID = 'srv-emr-tri';
+
+async function tariffForService(serviceId: string) {
+  return tariffWhere({ serviceId });
+}
+
 async function tariffFor(investigationId: string | null) {
   if (!investigationId) return null;
+  return tariffWhere({ investigationId });
+}
+
+async function tariffWhere(link: { investigationId?: string; serviceId?: string }) {
   const now = new Date();
   const rows = await prisma.tariffMaster.findMany({
-    where: { investigationId, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] },
+    where: { ...link, isActive: true, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] },
     orderBy: { effectiveFrom: 'desc' },
   });
   const standard = rows.find((r) => r.rateType === 'STANDARD') ?? rows[0];
@@ -109,7 +120,10 @@ async function tariffFor(investigationId: string | null) {
 
 export class BillingService {
   /** Everything chargeable for a patient that is not on any invoice yet. */
-  async unbilledCharges(patientId: string, filter: { encounterId?: string } = {}): Promise<Charge[]> {
+  async unbilledCharges(patientId: string, filter: { encounterId?: string | string[] } = {}): Promise<Charge[]> {
+    // One encounter, or several (an inpatient stay plus the emergency visit it came from).
+    const encIds = filter.encounterId === undefined ? null : Array.isArray(filter.encounterId) ? filter.encounterId : [filter.encounterId];
+    const encWhere = encIds ? { encounterId: { in: encIds } } : {};
     const billed = new Set(
       (
         await prisma.invoiceItem.findMany({
@@ -121,7 +135,7 @@ export class BillingService {
     const charges: Charge[] = [];
 
     // Consultations: completed or in-progress visits booked through an appointment.
-    const appts = filter.encounterId ? [] : await prisma.appointment.findMany({
+    const appts = encIds ? [] : await prisma.appointment.findMany({
       where: { patientId, status: { in: ['CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED'] }, invoice: null },
       include: { doctor: { include: { staffProfile: true } } },
     });
@@ -142,7 +156,7 @@ export class BillingService {
     }
 
     const labItems = await prisma.labOrderItem.findMany({
-      where: { labOrder: { patientId, ...(filter.encounterId ? { encounterId: filter.encounterId } : {}) }, status: { not: 'CANCELLED' } },
+      where: { labOrder: { patientId, ...encWhere }, status: { not: 'CANCELLED' } },
       include: { labOrder: true },
     });
     for (const i of labItems) {
@@ -162,7 +176,7 @@ export class BillingService {
     }
 
     const imaging = await prisma.radiologyOrder.findMany({
-      where: { patientId, status: { not: 'CANCELLED' }, ...(filter.encounterId ? { encounterId: filter.encounterId } : {}) },
+      where: { patientId, status: { not: 'CANCELLED' }, ...encWhere },
     });
     for (const r of imaging) {
       if (billed.has(`RADIOLOGY:${r.id}`)) continue;
@@ -180,6 +194,26 @@ export class BillingService {
       });
     }
 
+    // Emergency department evaluation, once a doctor has seen the patient.
+    const erCases = await prisma.emergencyCase.findMany({ where: { patientId, seenAt: { not: null }, ...encWhere } });
+    if (erCases.length) {
+      const t = await tariffForService(ER_SERVICE_ID);
+      for (const c of erCases) {
+        if (billed.has(`SERVICE:ER:${c.id}`)) continue;
+        charges.push({
+          source: 'SERVICE',
+          sourceRefId: `ER:${c.id}`,
+          description: `Emergency evaluation (${c.caseNumber})`,
+          date: c.arrivalAt.toISOString().slice(0, 10),
+          unitPrice: t?.standardPrice ?? 0,
+          schemePrice: t?.schemePrice ?? null,
+          quantity: 1,
+          tariffCode: t?.code ?? null,
+          priced: Boolean(t),
+        });
+      }
+    }
+
     // Medicines issued to inpatients are charged to the stay (no bill at the pharmacy counter).
     const issued = await prisma.dispenseItem.findMany({
       where: { dispense: { patientId, invoiceId: null } },
@@ -192,7 +226,7 @@ export class BillingService {
     for (const i of issued) {
       const net = i.quantity - i.returnedQuantity;
       if (net <= 0 || billed.has(`PHARMACY:${i.id}`)) continue;
-      if (filter.encounterId && rxEncounter.get(i.dispense.prescriptionId ?? '') !== filter.encounterId) continue;
+      if (encIds && !encIds.includes(rxEncounter.get(i.dispense.prescriptionId ?? '') ?? '')) continue;
       charges.push({
         source: 'PHARMACY',
         sourceRefId: i.id,

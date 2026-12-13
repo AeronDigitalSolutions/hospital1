@@ -175,6 +175,11 @@ export class PharmacyService {
       select: { encounterId: true, admissionNumber: true, bed: { select: { name: true } }, ward: { select: { name: true } } },
     });
     const ipd = new Map(inpatients.map((a) => [a.encounterId, a]));
+    const erOpen = await prisma.emergencyCase.findMany({
+      where: { status: { not: 'DISPOSED' } },
+      select: { encounterId: true, caseNumber: true, bed: { select: { name: true } } },
+    });
+    const er = new Map(erOpen.map((c) => [c.encounterId, c]));
     const rxs = await prisma.clinicalPrescription.findMany({
       where: {
         status: 'ACTIVE',
@@ -202,6 +207,7 @@ export class PharmacyService {
       inpatient: ipd.has(rx.encounterId)
         ? { admissionNumber: ipd.get(rx.encounterId)!.admissionNumber, ward: ipd.get(rx.encounterId)!.ward.name, bed: ipd.get(rx.encounterId)!.bed.name }
         : null,
+      emergency: er.has(rx.encounterId) ? { caseNumber: er.get(rx.encounterId)!.caseNumber, bed: er.get(rx.encounterId)!.bed?.name ?? null } : null,
       patient: { id: rx.patient.id, uhid: rx.patient.uhid, name: `${rx.patient.firstName} ${rx.patient.lastName}`, allergies: rx.patient.allergies.map((a) => a.allergen) },
       items: rx.items.filter((i) => !i.stoppedAt).map((i) => {
         const match =
@@ -251,6 +257,9 @@ export class PharmacyService {
     // Inpatient issues are charged to the stay and settled on the final bill.
     const admission = await prisma.admission.findFirst({ where: { encounterId: rx.encounterId, status: { in: ['ADMITTED', 'DISCHARGE_INITIATED'] } } });
     const inpatient = Boolean(admission);
+    // Emergency department: issued to the case and billed when the case is settled (or on the admission's final bill).
+    const erCase = admission ? null : await prisma.emergencyCase.findFirst({ where: { encounterId: rx.encounterId, status: { not: 'DISPOSED' } } });
+    const wardIssue = inpatient || Boolean(erCase);
     const meds = await prisma.medicineMaster.findMany({ where: { id: { in: active.map((l) => l.medicineId) }, isActive: true } });
     const today = dateOnly(localDate());
 
@@ -310,7 +319,11 @@ export class PharmacyService {
         });
       }
 
-      if (inpatient) {
+      if (wardIssue) {
+        if (erCase) {
+          const left = await tx.prescriptionItem.count({ where: { prescriptionId, dispenseStatus: { not: 'DISPENSED' } } });
+          if (left === 0) await tx.clinicalPrescription.update({ where: { id: prescriptionId }, data: { status: 'DISPENSED' } });
+        }
         await tx.pharmacyDispense.update({ where: { id: dispense.id }, data: { totalAmount: money(total) } });
         return { dispenseId: dispense.id, dispenseNumber: dispense.dispenseNumber, invoiceId: null as string | null };
       }
@@ -329,12 +342,13 @@ export class PharmacyService {
       resource: 'PharmacyDispense',
       resourceId: result.dispenseId,
       requestId: auth?.requestId || 'req_unknown',
-      metadata: { dispenseNumber: result.dispenseNumber, invoiceId: result.invoiceId, inpatient: admission?.admissionNumber ?? null, prescriptionId, lines: active.length, narcotics: meds.filter((m) => m.isNarcotic).map((m) => m.code) },
+      metadata: { dispenseNumber: result.dispenseNumber, invoiceId: result.invoiceId, inpatient: admission?.admissionNumber ?? null, emergencyCase: erCase?.caseNumber ?? null, prescriptionId, lines: active.length, narcotics: meds.filter((m) => m.isNarcotic).map((m) => m.code) },
     });
     return {
       ...(await this.getDispense(result.dispenseId)),
       invoice: result.invoiceId ? toInvoiceDto(await billingService.get(result.invoiceId)) : null,
       chargedToAdmission: admission?.admissionNumber ?? null,
+      chargedToEmergencyCase: erCase?.caseNumber ?? null,
     };
   }
 

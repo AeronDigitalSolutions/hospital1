@@ -294,7 +294,7 @@ model Patient {
   pharmacyDispenses   PharmacyDispense[]
   admissions          Admission[]
   medAdministrations  MedicationAdministration[]
-  emergencyTriages    EmergencyTriage[]
+  emergencyCases      EmergencyCase[]
   operationBookings   OperationBooking[]
   dischargeSummaries  DischargeSummary[]
   invoices            Invoice[]
@@ -874,6 +874,7 @@ model Bed {
   room      Room      @relation(fields: [roomId], references: [id], onDelete: Restrict)
   admissions Admission[]
   stays     BedStay[]
+  emergencyCases EmergencyCase[] @relation("EmergencyCaseBed")
 
   @@index([wardId])
   @@index([roomId])
@@ -1656,23 +1657,77 @@ model MedicationAdministration {
   @@map("medication_administrations")
 }
 
-model EmergencyTriage {
-  id             String   @id @default(uuid())
-  encounterId    String   @unique
-  patientId      String
-  acuity         String   // RED_RESUSCITATION, AMBER_URGENT, GREEN_ROUTINE
-  arrivalMode    String   @default("WALK_IN") // AMBULANCE, WALK_IN, POLICE
-  chiefComplaint String
-  gcsScore       Int?     // 3-15
-  triageNurseId  String
-  disposition    String?  // ADMIT_IPD, ADMIT_ICU, OT_SURGERY, DISCHARGED, REFERRED
-  triagedAt      DateTime @default(now())
+/// One visit to the emergency department: arrival → triage → doctor → disposition.
+model EmergencyCase {
+  id                     String    @id @default(uuid())
+  caseNumber             String    @unique // ER-2026-000001
+  encounterId            String    @unique
+  patientId              String
+  /// WAITING (not yet triaged), TRIAGED, IN_TREATMENT (doctor has seen), DISPOSED
+  status                 String    @default("WAITING")
+  arrivalAt              DateTime  @default(now())
+  /// WALK_IN, AMBULANCE_108, AMBULANCE_PRIVATE, POLICE, REFERRED_IN
+  arrivalMode            String    @default("WALK_IN")
+  broughtBy              String?
+  broughtByPhone         String?
+  referredFrom           String?
+  chiefComplaint         String
+  /// Registered as an unknown patient; details filled in once identified.
+  isUnidentified         Boolean   @default(false)
+  /// RED (immediate), YELLOW (urgent, 30 min), GREEN (non-urgent, 120 min)
+  acuity                 String?
+  suggestedAcuity        String?
+  acuityOverrideReason   String?
+  dangerSigns            String[]  @default([])
+  gcsScore               Int?
+  triageNotes            String?
+  triagedAt              DateTime?
+  triagedById            String?
+  bedId                  String?
+  doctorId               String?
+  seenAt                 DateTime?
+  resuscitationStartedAt DateTime?
+  resuscitationEndedAt   DateTime?
+  isMlc                  Boolean   @default(false)
+  mlcNumber              String?   @unique
+  policeStation          String?
+  policeInformedAt       DateTime?
+  /// ADMITTED, DISCHARGED, REFERRED, LAMA, ABSCONDED, DECEASED
+  disposition            String?
+  dispositionAt          DateTime?
+  dispositionById        String?
+  dispositionNotes       String?
+  referredTo             String?
+  timeOfDeath            DateTime?
+  admissionId            String?   @unique
+  createdById            String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @default(now()) @updatedAt
 
-  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  patient                Patient   @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  bed                    Bed?      @relation("EmergencyCaseBed", fields: [bedId], references: [id], onDelete: Restrict)
+  events                 EmergencyCaseEvent[]
 
   @@index([patientId])
+  @@index([status])
   @@index([acuity])
-  @@map("emergency_triages")
+  @@index([arrivalAt])
+  @@map("emergency_cases")
+}
+
+/// Timeline / audit trail of an emergency case (triage, re-triage, seen, resuscitation, MLC, disposition...).
+model EmergencyCaseEvent {
+  id        String        @id @default(uuid())
+  caseId    String
+  type      String
+  at        DateTime      @default(now())
+  byId      String?
+  details   Json?
+
+  case      EmergencyCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId, at])
+  @@map("emergency_case_events")
 }
 
 model OperationBooking {
