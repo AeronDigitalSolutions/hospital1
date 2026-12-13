@@ -35,8 +35,7 @@ export async function gatewayToken(): Promise<string> {
 }
 
 /** Headers every gateway/ABHA call carries. The REQUEST-ID is what the async callback quotes back. */
-export async function gatewayHeaders(extra: Record<string, string> = {}) {
-  const requestId = randomUUID();
+export async function gatewayHeaders(extra: Record<string, string> = {}, requestId: string = randomUUID()) {
   return {
     requestId,
     headers: {
@@ -50,8 +49,8 @@ export async function gatewayHeaders(extra: Record<string, string> = {}) {
   };
 }
 
-export async function gatewayPost(path: string, body: unknown, extra: Record<string, string> = {}) {
-  const { requestId, headers } = await gatewayHeaders(extra);
+export async function gatewayPost(path: string, body: unknown, extra: Record<string, string> = {}, presetRequestId?: string) {
+  const { requestId, headers } = await gatewayHeaders(extra, presetRequestId);
   await httpJson(`${gw()}${path}`, { headers, body });
   return requestId;
 }

@@ -103,6 +103,11 @@ Demo accounts (development only) use the password in `DEMO_USER_PASSWORD`
 (default `Hospital@123`), e.g. `reg.desk`, `dr.sharma`, `superadmin`, `patient.ramesh`;
 `md.office` (hospital leadership) sees the command centre and reports.
 
+ABDM and PACS are off by default. To try them locally without real credentials, run the
+simulated ABDM gateway and DICOMweb server (`cd apps/api && npx tsx test/mocks/run.ts`) and
+start the API with the settings listed at the top of `apps/api/test/mocks/run.ts`. The
+simulated ABHA test identities are in `apps/api/test/mocks/abdm-mock.ts` (OTP `123456`).
+
 - **Clinical Web Shell**: [http://localhost:3000](http://localhost:3000)
 - **API Health Check**: [http://localhost:4000/api/v1/health](http://localhost:4000/api/v1/health)
 

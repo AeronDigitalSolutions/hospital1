@@ -50,6 +50,7 @@ export function toRadiologyDto(r: Row, options: { patientView?: boolean } = {}) 
           seriesCount: r.pacsSeriesCount,
           instanceCount: r.pacsInstanceCount,
           viewerUrl: viewerUrl(r.dicomStudyUid),
+          pacsConnected: pacsEnabled(),
         },
     createdAt: r.createdAt.toISOString(),
     patient: { id: p.id, uhid: p.uhid, name: [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' '), gender: p.gender, dateOfBirth: p.dateOfBirth.toISOString().slice(0, 10) },
@@ -174,6 +175,13 @@ export class RadiologyService {
     if (!r.accessionNumber) throw new ConflictError('Start the study first; the accession number is issued then');
     try {
       const out = await refreshImages(r.id);
+      // Found by hand: the queued background lookup has nothing left to do.
+      if (out.found) {
+        await prisma.integrationMessage.updateMany({
+          where: { dedupeKey: `pacs:${r.id}`, status: { in: ['PENDING', 'FAILED'] } },
+          data: { status: 'SUCCEEDED', completedAt: new Date(), lastError: null, result: { studyUid: out.study.studyUid, foundBy: 'manual lookup' } },
+        });
+      }
       await auditService.logEvent({ actor: actor(auth), action: 'PACS_LOOKUP', resource: 'RadiologyOrder', resourceId: r.id, requestId: auth?.requestId || 'req_unknown', metadata: { found: out.found } });
     } catch (e) {
       if (e instanceof IntegrationError) throw e.retryable ? new ConflictError('The PACS could not be reached; try again shortly') : new ConflictError(e.message);

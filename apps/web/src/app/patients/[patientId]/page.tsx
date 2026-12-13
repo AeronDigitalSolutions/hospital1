@@ -44,11 +44,12 @@ import {
   History,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
+import { AbhaPanel } from '../../../lib/abdm';
 
 export default function Patient360Page() {
   const params = useParams();
   const router = useRouter();
-  const { apiFetch } = useAuth();
+  const { apiFetch, hasPermission } = useAuth();
   const patientId = params.patientId as string;
 
   const [data, setData] = useState<any>(null);
@@ -98,8 +99,9 @@ export default function Patient360Page() {
     reasonForVisit: '',
   });
 
-  const fetchPatient360 = async () => {
-    setIsLoading(true);
+  /** `quiet` refreshes in place (no loading screen), e.g. after linking an ABHA. */
+  const fetchPatient360 = async (quiet = false) => {
+    if (!quiet) setIsLoading(true);
     setError(null);
     try {
       const res = await apiFetch(`/api/v1/patients/${encodeURIComponent(patientId)}/360`);
@@ -263,7 +265,7 @@ export default function Patient360Page() {
         <ErrorState
           title="Unable to Access Patient 360 Record"
           message={error || 'Patient record could not be loaded'}
-          onRetry={fetchPatient360}
+          onRetry={() => fetchPatient360()}
         />
       </PageContainer>
     );
@@ -345,7 +347,7 @@ export default function Patient360Page() {
             <Edit3 className="w-3.5 h-3.5 mr-1.5" />
             Edit Demographics
           </Button>
-          <Button variant="outline" size="sm" onClick={fetchPatient360}>
+          <Button variant="outline" size="sm" onClick={() => fetchPatient360()}>
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             Sync
           </Button>
@@ -542,6 +544,10 @@ export default function Patient360Page() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="bg-white p-5 border border-slate-200 rounded-lg">
+              <AbhaPanel apiFetch={apiFetch} patientId={patient.id} canEdit={hasPermission('PATIENT.UPDATE')} patientName={patient.fullName} onLinked={() => fetchPatient360(true)} />
             </div>
 
             <div className="bg-white p-5 border border-slate-200 rounded-lg space-y-3">

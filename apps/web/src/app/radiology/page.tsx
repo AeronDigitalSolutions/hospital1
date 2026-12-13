@@ -5,7 +5,7 @@ import { ProtectedRoute } from '../../components/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import { PageContainer, Button } from '@chikitsaalye/ui';
 import { apiJson, type RadiologyRow } from '../../lib/api';
-import { AlertCircle, RefreshCw, Search } from 'lucide-react';
+import { AlertCircle, ExternalLink, ImageIcon, RefreshCw, Search } from 'lucide-react';
 
 export default function RadiologyWorklistPage() {
   const { apiFetch, hasPermission } = useAuth();
@@ -127,6 +127,7 @@ function StudyPanel({ r, canWrite, onStep }: { r: RadiologyRow; canWrite: boolea
           <Button size="sm" variant="primary" onClick={() => onStep(r, 'report', { findings, impression }, 'Report signed and released')}>Sign report</Button>
         </div>
       )}
+      {r.images && r.accessionNumber && (r.status === 'IN_PROGRESS' || r.status === 'REPORTED') && <ImagesRow r={r} onStep={onStep} />}
       {r.status === 'REPORTED' && (
         <div>
           <p className="whitespace-pre-wrap"><b>Findings:</b> {r.findings}</p>
@@ -134,6 +135,37 @@ function StudyPanel({ r, canWrite, onStep }: { r: RadiologyRow; canWrite: boolea
           <p className="text-xs text-slate-500 mt-1">Reported {r.reportedAt && new Date(r.reportedAt).toLocaleString()}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Images in the PACS for this study: found automatically by accession number, or on request. */
+function ImagesRow({ r, onStep }: { r: RadiologyRow; onStep: (r: RadiologyRow, step: string, json: unknown, msg: string) => void }) {
+  const img = r.images!;
+  if (!img.pacsConnected && !img.studyUid) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2" data-testid="pacs-images">
+      <ImageIcon className="w-4 h-4 text-slate-500" aria-hidden />
+      {img.studyUid ? (
+        <span className="text-slate-700">
+          Images in PACS{img.seriesCount ? ` · ${img.seriesCount} series` : ''}
+          {img.instanceCount ? `, ${img.instanceCount} images` : ''}
+        </span>
+      ) : (
+        <span className="text-slate-600">Images not found in the PACS yet (accession <span className="font-mono">{r.accessionNumber}</span>). They are checked automatically.</span>
+      )}
+      <div className="flex gap-2 ml-auto">
+        {img.viewerUrl && (
+          <a href={img.viewerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">
+            View images <ExternalLink className="w-3 h-3" aria-hidden />
+          </a>
+        )}
+        {img.pacsConnected && (
+          <Button size="sm" variant="outline" onClick={() => onStep(r, 'images/lookup', {}, 'PACS checked')}>
+            {img.studyUid ? 'Refresh' : 'Find images now'}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

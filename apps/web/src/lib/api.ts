@@ -111,6 +111,7 @@ export interface RadiologyRow {
   impression: string | null;
   reportedAt: string | null;
   createdAt: string;
+  images?: { studyUid: string | null; availableAt: string | null; seriesCount: number | null; instanceCount: number | null; viewerUrl: string | null; pacsConnected: boolean };
   patient: { id: string; uhid: string; name: string; gender: string; dateOfBirth: string };
 }
 

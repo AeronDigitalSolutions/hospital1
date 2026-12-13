@@ -266,7 +266,7 @@ export const HOSPITAL_NAV_GROUPS: SidebarNavGroup[] = [
         name: 'ABDM & Integrations',
         href: '/integrations',
         icon: Share2,
-        description: 'Ayushman Bharat Digital Mission (ABHA, M1/M2/M3 & FHIR Gateway)',
+        description: 'ABHA Scan & Share queue, records shared to ABHA, PACS link and integration log',
         category: 'National Integrations',
         allowedRoles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'REGISTRATION_DESK', 'HOSPITAL_LEADERSHIP'],
       },

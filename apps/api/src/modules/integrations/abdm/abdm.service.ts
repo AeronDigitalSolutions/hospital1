@@ -7,7 +7,8 @@ import { auditService } from '../../../services/audit.service.js';
 import { localDate } from '../../../lib/facility-time.js';
 import { patientsService } from '../../patients/patients.service.js';
 import { IntegrationError } from '../http.js';
-import { completeByCorrelation, enqueue, registerHandler, wake } from '../outbox.js';
+import { randomUUID } from 'node:crypto';
+import { completeByCorrelation, enqueue, registerHandler, setCorrelation, wake } from '../outbox.js';
 import { KIND_HI_TYPE, listDocuments, type DocumentRef } from '../fhir/mapper.js';
 import { abdmEnabled, abhaProfile, gatewayPost, requestAbhaOtp, verifyAbhaOtp, type AbhaProfile, type OtpMethod } from './client.js';
 
@@ -300,21 +301,23 @@ async function linkExistingRecords(patientId: string, userId: string) {
 
 const GENDER_ABDM: Record<string, string> = { MALE: 'M', FEMALE: 'F', OTHER: 'O' };
 
-registerHandler('ABDM_LINK_TOKEN', async (payload: { patientId: string; abhaAddress: string }) => {
+registerHandler('ABDM_LINK_TOKEN', async (payload: { patientId: string; abhaAddress: string }, message) => {
   const p = await prisma.patient.findUnique({ where: { id: payload.patientId } });
   const abha = p ? await abhaOf(p.id) : null;
   if (!p || !abha || abha.address !== payload.abhaAddress) throw new IntegrationError('The patient no longer has this ABHA linked', false);
-  const requestId = await gatewayPost('/v3/token/generate-token', {
+  const requestId = randomUUID();
+  await setCorrelation(message.id, requestId);
+  await gatewayPost('/v3/token/generate-token', {
     abhaNumber: abha.number ? abha.number.replace(/-/g, '') : undefined,
     abhaAddress: abha.address,
     name: [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' '),
     gender: GENDER_ABDM[p.gender] ?? 'O',
     yearOfBirth: p.dateOfBirth.getUTCFullYear(),
-  });
+  }, {}, requestId);
   return { status: 'AWAITING_CALLBACK', correlationId: requestId };
 });
 
-registerHandler('ABDM_LINK_CARE_CONTEXT', async (payload: { careContextId: string }) => {
+registerHandler('ABDM_LINK_CARE_CONTEXT', async (payload: { careContextId: string }, message) => {
   const cc = await prisma.abdmCareContext.findUnique({ where: { id: payload.careContextId }, include: { patient: true } });
   if (!cc) throw new IntegrationError('Care context no longer exists', false);
   if (cc.status === 'LINKED') return { status: 'SUCCEEDED', result: { alreadyLinked: true } };
@@ -333,7 +336,9 @@ registerHandler('ABDM_LINK_CARE_CONTEXT', async (payload: { careContextId: strin
     return { status: 'DEFER', seconds: 60, reason: 'Waiting for a link token from ABDM' };
   }
   const p = cc.patient;
-  const requestId = await gatewayPost(
+  const requestId = randomUUID();
+  await setCorrelation(message.id, requestId);
+  await gatewayPost(
     '/hip/v3/link/carecontext',
     {
       abhaNumber: abha.number ? abha.number.replace(/-/g, '') : undefined,
@@ -348,7 +353,8 @@ registerHandler('ABDM_LINK_CARE_CONTEXT', async (payload: { careContextId: strin
         },
       ],
     },
-    { 'X-LINK-TOKEN': token.token }
+    { 'X-LINK-TOKEN': token.token },
+    requestId
   );
   return { status: 'AWAITING_CALLBACK', correlationId: requestId };
 });

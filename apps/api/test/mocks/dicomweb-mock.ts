@@ -54,7 +54,10 @@ export async function startDicomwebMock(opts: { port?: number } = {}): Promise<D
     res.writeHead(200, { 'Content-Type': 'application/dicom+json' });
     res.end(JSON.stringify(rows));
   });
-  await new Promise<void>((r) => server.listen(opts.port ?? 0, '127.0.0.1', () => r()));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? 0, '127.0.0.1', () => resolve());
+  });
   mock.url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return mock;
 }

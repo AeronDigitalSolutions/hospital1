@@ -62,8 +62,8 @@ describe('Phase 8: integrations (FHIR, ABDM, PACS)', () => {
     server = app.listen(0, '127.0.0.1');
     await new Promise((r) => server.once('listening', r));
     const port = (server.address() as { port: number }).port;
-    abdm = await startAbdmMock({ port: 4610, bridgeUrl: `http://127.0.0.1:${port}/api/v1/abdm` });
-    pacs = await startDicomwebMock({ port: 4611 });
+    abdm = await startAbdmMock({ port: 4620, bridgeUrl: `http://127.0.0.1:${port}/api/v1/abdm` });
+    pacs = await startDicomwebMock({ port: 4621 });
     resetAbdmClientCache();
   });
 
@@ -392,6 +392,23 @@ describe('Phase 8: integrations (FHIR, ABDM, PACS)', () => {
       expect((await prisma.abdmCareContext.findUniqueOrThrow({ where: { referenceNumber: `consultation:${eid}` } })).status).toBe('LINKED');
     });
 
+    it('a callback that arrives before the send has finished still completes the message', async () => {
+      const enc = await request(app).post('/api/v1/encounters').set(auth(doctor)).send({ patientId, type: 'OPD', department: 'General Medicine', reasonForVisit: 'Review' });
+      const eid = enc.body.data.id;
+      await request(app).post(`/api/v1/opd/encounters/${eid}/diagnoses`).set(auth(doctor)).send({ icd10Code: 'A01.0', name: 'Typhoid fever' });
+      await request(app).post(`/api/v1/opd/encounters/${eid}/complete`).set(auth(doctor)).send({});
+      abdm.callbackFirst = true;
+      try {
+        await prisma.integrationMessage.updateMany({ where: { status: 'PENDING' }, data: { nextAttemptAt: new Date() } });
+        await runOnce();
+        const m = await prisma.integrationMessage.findUniqueOrThrow({ where: { dedupeKey: `abdm-cc:consultation:${eid}` } });
+        expect(m).toMatchObject({ status: 'SUCCEEDED', attempts: 1 });
+        expect((await prisma.abdmCareContext.findUniqueOrThrow({ where: { referenceNumber: `consultation:${eid}` } })).status).toBe('LINKED');
+      } finally {
+        abdm.callbackFirst = false;
+      }
+    });
+
     it('callbacks without a valid gateway signature are refused', async () => {
       const url = '/api/v1/abdm/api/v3/link/on_carecontext';
       const body = { abhaAddress: RAMESH.abhaAddress, status: 'ok', response: { requestId: 'x' } };
@@ -547,6 +564,7 @@ describe('Phase 8: integrations (FHIR, ABDM, PACS)', () => {
     it('"Find images" asks the PACS on demand; PACS outages and duplicates are explained', async () => {
       const ok = await request(app).post(`/api/v1/radiology/orders/${rid}/images/lookup`).set(auth(rad));
       expect(ok.status).toBe(200);
+      expect((await prisma.integrationMessage.findUniqueOrThrow({ where: { dedupeKey: `pacs:${rid}` } })).status).toBe('SUCCEEDED');
       pacs.failNext(503);
       const down = await request(app).post(`/api/v1/radiology/orders/${rid}/images/lookup`).set(auth(rad));
       expect(down.status).toBe(409);
@@ -574,7 +592,7 @@ describe('Phase 8: integrations (FHIR, ABDM, PACS)', () => {
       expect((await request(app).get('/api/v1/integrations').set(auth(desk))).status).toBe(403);
       const r = await request(app).get('/api/v1/integrations').set(auth(admin));
       expect(r.status).toBe(200);
-      expect(r.body.data.abdm).toMatchObject({ enabled: true, mode: 'sandbox', hipId: 'UPUMS-TEST-HIP', gatewayHost: '127.0.0.1:4610' });
+      expect(r.body.data.abdm).toMatchObject({ enabled: true, mode: 'sandbox', hipId: 'UPUMS-TEST-HIP', gatewayHost: '127.0.0.1:4620' });
       expect(r.body.data.abdm.careContexts.LINKED).toBeGreaterThanOrEqual(6);
       expect(r.body.data.pacs).toMatchObject({ enabled: true, mode: 'dicomweb', viewerConfigured: true });
       expect(JSON.stringify(r.body)).not.toContain('test-secret-do-not-use');

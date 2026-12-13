@@ -41,6 +41,8 @@ export interface AbdmMock {
   failNext(suffix: string, status: number, count?: number, body?: unknown): void;
   /** Stop sending callbacks (to test timeouts) until set back to false. */
   holdCallbacks: boolean;
+  /** Deliver the callback before answering the request (a very fast gateway). */
+  callbackFirst: boolean;
   /** Next link-carecontext callback reports this error instead of success. */
   callbackError: { code: string; message: string } | null;
   setBridge(url: string): void;
@@ -73,6 +75,7 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
     linkedCareContexts: [],
     shareAcks: [],
     holdCallbacks: false,
+    callbackFirst: false,
     callbackError: null,
     failNext(suffix, status, count = 1, body) {
       faults.push({ suffix, status, count, body });
@@ -125,9 +128,9 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
     },
   };
 
-  function callback(path: string, body: unknown) {
+  function callback(path: string, body: unknown): Promise<unknown> | undefined {
     if (mock.holdCallbacks || !bridge) return;
-    const p = new Promise((r) => setTimeout(r, 30))
+    const p = new Promise((r) => setTimeout(r, mock.callbackFirst ? 0 : 30))
       .then(() =>
         fetch(`${bridge}${path}`, {
           method: 'POST',
@@ -138,7 +141,18 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
       .catch(() => undefined);
     pending.add(p);
     p.finally(() => pending.delete(p));
+    return p;
   }
+  /** 202 to the request, and the callback (in the configured order). */
+  const acceptThen = async (send: (s: number) => void, path: string, body: unknown) => {
+    if (mock.callbackFirst) {
+      await callback(path, body);
+      send(202);
+    } else {
+      send(202);
+      callback(path, body);
+    }
+  };
 
   const profileOf = (a: MockAccount) => {
     const [y, m, d] = a.dob.split('-').map(Number);
@@ -208,29 +222,27 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
         if (!authed()) return;
         const a = MOCK_ACCOUNTS.find((x) => x.abhaAddress === body?.abhaAddress);
         const requestId = String(req.headers['request-id'] ?? '');
-        send(202);
-        if (!a) return callback('/api/v3/hip/token/on-generate-token', { abhaAddress: body?.abhaAddress, error: { code: 'ABDM-1100', message: 'ABHA address not found' }, response: { requestId } });
+        if (!a) return acceptThen(send, '/api/v3/hip/token/on-generate-token', { abhaAddress: body?.abhaAddress, error: { code: 'ABDM-1100', message: 'ABHA address not found' }, response: { requestId } });
         const token = `lt-${randomUUID()}`;
         linkTokens.set(token, a.abhaAddress);
-        return callback('/api/v3/hip/token/on-generate-token', { abhaAddress: a.abhaAddress, linkToken: token, response: { requestId } });
+        return acceptThen(send, '/api/v3/hip/token/on-generate-token', { abhaAddress: a.abhaAddress, linkToken: token, response: { requestId } });
       }
       if (path === '/gateway/hip/v3/link/carecontext' && req.method === 'POST') {
         if (!authed()) return;
         const requestId = String(req.headers['request-id'] ?? '');
         const lt = String(req.headers['x-link-token'] ?? '');
-        send(202);
         if (linkTokens.get(lt) !== body?.abhaAddress) {
-          return callback('/api/v3/link/on_carecontext', { abhaAddress: body?.abhaAddress, error: { code: 'ABDM-1092', message: 'Invalid link token' }, response: { requestId } });
+          return acceptThen(send, '/api/v3/link/on_carecontext', { abhaAddress: body?.abhaAddress, error: { code: 'ABDM-1092', message: 'Invalid link token' }, response: { requestId } });
         }
         if (mock.callbackError) {
           const e = mock.callbackError;
           mock.callbackError = null;
-          return callback('/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, error: e, response: { requestId } });
+          return acceptThen(send, '/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, error: e, response: { requestId } });
         }
         for (const p of body.patient ?? []) {
           for (const cc of p.careContexts ?? []) mock.linkedCareContexts.push({ abhaAddress: body.abhaAddress, referenceNumber: cc.referenceNumber, display: cc.display, hiType: p.hiType });
         }
-        return callback('/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, status: 'Successfully Linked care context', response: { requestId } });
+        return acceptThen(send, '/api/v3/link/on_carecontext', { abhaAddress: body.abhaAddress, status: 'Successfully Linked care context', response: { requestId } });
       }
       if (path === '/gateway/patient-share/v3/on-share' && req.method === 'POST') {
         if (!authed()) return;
@@ -288,7 +300,10 @@ export async function startAbdmMock(opts: { port?: number; bridgeUrl?: string; h
     });
   });
 
-  await new Promise<void>((r) => server.listen(opts.port ?? 0, '127.0.0.1', () => r()));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? 0, '127.0.0.1', () => resolve());
+  });
   const addr = server.address() as { port: number };
   mock.url = `http://127.0.0.1:${addr.port}`;
   return mock;

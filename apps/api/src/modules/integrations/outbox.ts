@@ -132,8 +132,9 @@ async function processMessage(id: string) {
     });
     return;
   }
-  await prisma.integrationMessage.update({
-    where: { id },
+  // Only if still ours: a fast partner may already have called back and finished the message.
+  const done = await prisma.integrationMessage.updateMany({
+    where: { id, status: 'IN_PROGRESS' },
     data: {
       attempts: { increment: 1 },
       status: outcome.status,
@@ -145,6 +146,15 @@ async function processMessage(id: string) {
       completedAt: outcome.status === 'SUCCEEDED' ? new Date() : null,
     },
   });
+  if (!done.count) await prisma.integrationMessage.update({ where: { id }, data: { attempts: { increment: 1 } } });
+}
+
+/**
+ * Records the request id before the request is sent, so a callback that arrives before the
+ * sender has finished (fast partners do this) still finds its message.
+ */
+export async function setCorrelation(id: string, correlationId: string) {
+  await prisma.integrationMessage.update({ where: { id }, data: { correlationId } });
 }
 
 /** One pass of the worker. Returns how many messages it handled. */
@@ -158,11 +168,11 @@ export async function runOnce(limit = 20) {
 /** Called from a partner callback: finishes (or fails) the message waiting for it. */
 export async function completeByCorrelation(correlationId: string, outcome: { ok: true; result?: unknown } | { ok: false; error: string; retryable?: boolean }) {
   const m = await prisma.integrationMessage.findUnique({ where: { correlationId } });
-  if (!m || m.status !== 'AWAITING_CALLBACK') return null;
+  if (!m || (m.status !== 'AWAITING_CALLBACK' && m.status !== 'IN_PROGRESS')) return null;
   if (outcome.ok) {
     return prisma.integrationMessage.update({
       where: { id: m.id },
-      data: { status: 'SUCCEEDED', completedAt: new Date(), result: (outcome.result ?? m.result ?? undefined) as Prisma.InputJsonValue | undefined, lastError: null },
+      data: { status: 'SUCCEEDED', lockedAt: null, completedAt: new Date(), result: (outcome.result ?? m.result ?? undefined) as Prisma.InputJsonValue | undefined, lastError: null },
     });
   }
   await fail(m.id, m.attempts, m.maxAttempts, new IntegrationError(outcome.error, outcome.retryable ?? true));
