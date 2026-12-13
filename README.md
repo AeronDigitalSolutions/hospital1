@@ -107,6 +107,7 @@ ABDM and PACS are off by default. To try them locally without real credentials, 
 simulated ABDM gateway and DICOMweb server (`cd apps/api && npx tsx test/mocks/run.ts`) and
 start the API with the settings listed at the top of `apps/api/test/mocks/run.ts`. The
 simulated ABHA test identities are in `apps/api/test/mocks/abdm-mock.ts` (OTP `123456`).
+For ABDM sandbox certification (milestones M1–M4), follow `docs/abdm-sandbox.md`.
 
 - **Clinical Web Shell**: [http://localhost:3000](http://localhost:3000)
 - **API Health Check**: [http://localhost:4000/api/v1/health](http://localhost:4000/api/v1/health)
