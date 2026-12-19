@@ -2,5 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "cd ../.. && pnpm install",
-  "buildCommand": "cd ../.. && pnpm build:packages && pnpm --filter @chikitsaalye/web build"
+  "buildCommand": "cd ../.. && pnpm build:packages && pnpm --filter @chikitsaalye/web build",
+  "env": {
+    "NEXT_PUBLIC_ENABLE_MODULE_PREVIEWS": "true"
+  }
 }

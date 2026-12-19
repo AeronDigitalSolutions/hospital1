@@ -2,12 +2,12 @@
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useAuth, type AuthUser, type HospitalSummary } from '../../../context/AuthContext';
+import { useAuth, DEMO_ACCOUNT_PRESETS, type AuthUser, type HospitalSummary } from '../../../context/AuthContext';
 import { Hospital, Lock, User, AlertCircle, ArrowRight, ShieldCheck, Building2, Check } from 'lucide-react';
 
 function LoginForm() {
   const router = useRouter();
-  const { login, user, switchHospital } = useAuth();
+  const { login, loginDemo, user, switchHospital } = useAuth();
   // Staff who work at more than one hospital pick today's before entering.
   const [choice, setChoice] = useState<{ user: AuthUser; hospitals: HospitalSummary[]; selected: string } | null>(null);
   const signingIn = useRef(false);
@@ -189,6 +189,40 @@ function LoginForm() {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          )}
+
+          {/* 1-Click Presentation / Demo Login Grid */}
+          {!choice && (
+            <div className="pt-4 border-t border-slate-100 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Quick Role Access (1-Click)</span>
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">Presentation Mode</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {DEMO_ACCOUNT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      signingIn.current = true;
+                      const signedIn = loginDemo(preset.username);
+                      goHome(signedIn);
+                    }}
+                    className="p-2 text-left bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border border-slate-200 rounded-xl transition-all group"
+                  >
+                    <span className="block text-[11px] font-bold text-slate-800 group-hover:text-blue-700 truncate">
+                      {preset.label}
+                    </span>
+                    <span className="block text-[10px] text-slate-400 font-mono truncate">
+                      {preset.username}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
 
         </div>
