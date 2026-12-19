@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { UserStatus, HospitalSummary } from '@chikitsaalye/types';
 import { hasPermission as checkPermission, hasAnyRole, getPermissionsForRoles } from '@chikitsaalye/auth/permissions';
+import { handleDemoApiFetch } from '../lib/demo-api';
 
 export interface AuthUser {
   id: string;
@@ -196,6 +197,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const apiFetch = useCallback(
     async (input: string, init: RequestInit = {}): Promise<Response> => {
+      if (readDemoUser()) {
+        return handleDemoApiFetch(input, init);
+      }
+
       const send = () => {
         const headers = new Headers(init.headers);
         if (accessTokenRef.current) headers.set('Authorization', `Bearer ${accessTokenRef.current}`);
@@ -203,9 +208,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       let res = await send();
-      if (readDemoUser()) {
-        return res;
-      }
       if (res.status === 401 && (await refresh())) {
         res = await send();
       }
